@@ -50,11 +50,20 @@ public class TicketFormTokenService {
         return token;
     }
 
-    /** 校验令牌是否仍然有效，返回它绑定的渠道ID；不做消费 */
-    public Long require(String token) {
+    /**
+     * 校验令牌是否仍然有效，返回它绑定的渠道ID；不做消费。
+     *
+     * <p>令牌签发时绑定了来源IP：换网络（Wi-Fi 切流量）后需要重新扫码，
+     * 这是有意的取舍——令牌一旦泄露给第三方，异机重放会被这里拦下。
+     */
+    public Long require(String token, String ip) {
         Token t = token == null ? null : tokens.get(token.trim());
         if (t == null || t.expireAt < System.currentTimeMillis()) {
             throw new BizException(40304, "填表凭证已过期，请重新扫码");
+        }
+        // 来源IP比对：签发与使用必须来自同一IP，防止令牌被转发重放
+        if (t.ip != null && !t.ip.isEmpty() && ip != null && !ip.isEmpty() && !t.ip.equals(ip)) {
+            throw new BizException(40304, "填表凭证与当前网络不符，请重新扫码");
         }
         return t.channelId;
     }

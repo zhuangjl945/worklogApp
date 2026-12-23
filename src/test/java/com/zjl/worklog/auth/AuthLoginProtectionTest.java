@@ -1,9 +1,11 @@
 package com.zjl.worklog.auth;
 
+import com.zjl.worklog.audit.AuditService;
 import com.zjl.worklog.auth.dto.LoginRequest;
 import com.zjl.worklog.common.exception.BizException;
 import com.zjl.worklog.security.JwtTokenService;
 import com.zjl.worklog.security.PasswordService;
+import com.zjl.worklog.security.TokenRevocationService;
 import com.zjl.worklog.ticket.TicketRateLimiter;
 import com.zjl.worklog.user.entity.UserEntity;
 import com.zjl.worklog.user.mapper.UserMapper;
@@ -19,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -28,6 +31,7 @@ import static org.mockito.Mockito.when;
 /** 登录接口必须先过验证码，失败要记账，成功才签发 token */
 class AuthLoginProtectionTest {
 
+    private final AuditService auditService = mock(AuditService.class);
     private final UserMapper userMapper = mock(UserMapper.class);
     private final PasswordService passwordService = mock(PasswordService.class);
     private final JwtTokenService tokenService = mock(JwtTokenService.class);
@@ -39,7 +43,7 @@ class AuthLoginProtectionTest {
 
     @BeforeEach
     void setUp() {
-        controller = new AuthController(userMapper, passwordService, tokenService, guard, captcha);
+        controller = new AuthController(userMapper, passwordService, tokenService, guard, captcha, auditService, mock(TokenRevocationService.class));
     }
 
     @Test
@@ -104,6 +108,21 @@ class AuthLoginProtectionTest {
                 () -> controller.login(valid("admin", "bad"), ip("10.3.3.4"))).getCode());
     }
 
+    @Test
+    @DisplayName("登录成功与失败都写登录日志，失败带原因")
+    void loginAttemptsAreAudited() {
+        when(userMapper.selectByUsername("admin")).thenReturn(user());
+        when(passwordService.matchesAndUpgrade(any(), eq("bad"))).thenReturn(false);
+        when(passwordService.matchesAndUpgrade(any(), eq("secret"))).thenReturn(true);
+        when(tokenService.generateToken(any(), any(), any(), any(), any())).thenReturn("tok");
+        when(tokenService.effectiveExpireSeconds()).thenReturn(3600L);
+
+        assertThrows(BizException.class, () -> controller.login(valid("admin", "bad"), ip("10.9.9.9")));
+        verify(auditService).recordLogin(eq(7L), eq("admin"), eq("管理员"), eq("10.9.9.9"), any(), eq(false), eq("用户名或密码错误"));
+
+        controller.login(valid("admin", "secret"), ip("10.9.9.9"));
+        verify(auditService).recordLogin(eq(7L), eq("admin"), eq("管理员"), eq("10.9.9.9"), any(), eq(true), isNull());
+    }
     private LoginRequest valid(String username, String password) {
         LoginCaptchaService.Issued issued = captcha.issue();
         return body(username, password, "ab12", issued.id());

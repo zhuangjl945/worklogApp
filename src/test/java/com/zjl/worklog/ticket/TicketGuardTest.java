@@ -94,12 +94,12 @@ class TicketGuardTest {
     void formTokenIsSingleUse() {
         TicketFormTokenService service = new TicketFormTokenService();
         String token = service.issue(7L, "10.0.0.1");
-        assertEquals(7L, service.require(token));
+        assertEquals(7L, service.require(token, "10.0.0.1"));
 
         String other = service.issue(8L, "10.0.0.2");
         service.consume(other);
         try {
-            service.require(other);
+            service.require(other, "10.0.0.2");
             fail("已消费的令牌不应再可用");
         } catch (RuntimeException expected) {
             // 令牌被拒时抛的是 BizException，这里只关心它确实被拒

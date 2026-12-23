@@ -1,4 +1,4 @@
-﻿<script setup>
+<script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchCaptcha, login } from '../api/auth'
@@ -49,7 +49,7 @@ async function onSubmit() {
       const resp = await login(form.username, form.password, form.captchaId, form.captchaCode)
 
       const auth = `${resp.data.tokenType || 'Bearer'} ${resp.data.token}`
-      localStorage.setItem('access_token', auth)
+      sessionStorage.setItem('access_token', auth)
 
       const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/home'
       await router.replace(redirect)

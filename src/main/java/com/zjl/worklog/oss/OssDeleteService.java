@@ -65,6 +65,12 @@ public class OssDeleteService {
         try {
             ossClient.deleteObject(bucket, k);
             log.info("OSS 对象已删除: operator={} key={}", operator, k);
+            // 删除成功后清理上传登记行；失败只告警，不影响删除主流程
+            try {
+                jdbcTemplate.update("DELETE FROM oss_upload_registry WHERE object_key = ?", k);
+            } catch (Exception ex) {
+                log.warn("清理 OSS 上传登记失败 key={}: {}", k, ex.getMessage());
+            }
         } catch (BizException e) {
             throw e;
         } catch (Exception e) {

@@ -39,7 +39,7 @@ class LoggingLevelServiceTest {
     }
 
     @Test
-    @DisplayName("applyNow 把三个键分别写到 root / 业务包 / MyBatis")
+    @DisplayName("applyNow 把三个键分别写到 root / 业务包 / MyBatis（业务包 DEBUG 被钳回 INFO）")
     void applyNowSetsLoggers() {
         SysConfigMapper mapper = mock(SysConfigMapper.class);
         when(mapper.selectAll()).thenReturn(List.of(
@@ -52,7 +52,8 @@ class LoggingLevelServiceTest {
         svc.applyNow();
 
         verify(loggingSystem).setLogLevel(LoggingSystem.ROOT_LOGGER_NAME, LogLevel.WARN);
-        verify(loggingSystem).setLogLevel(LoggingLevelService.LOGGER_APP, LogLevel.DEBUG);
+        // 审计 L-5：业务包 DEBUG/TRACE 会被钳回 INFO，防止明文口令/SQL 参数进日志
+        verify(loggingSystem).setLogLevel(LoggingLevelService.LOGGER_APP, LogLevel.INFO);
         verify(loggingSystem).setLogLevel(LoggingLevelService.LOGGER_MYBATIS, LogLevel.ERROR);
         verify(loggingSystem).setLogLevel(LoggingLevelService.LOGGER_IBATIS, LogLevel.ERROR);
     }

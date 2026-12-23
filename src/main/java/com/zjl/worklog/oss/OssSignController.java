@@ -41,13 +41,13 @@ public class OssSignController {
 
     @PostMapping("/sign-urls")
     public ApiResponse<Map<String, Object>> signUrls(@Valid @RequestBody SignRequest req) {
-        requireLogin();
+        CurrentUser cu = requireLogin();
         List<String> inputs = new ArrayList<>(new java.util.LinkedHashSet<>(req.getUrls()));
         if (inputs.size() > MAX_BATCH) {
             throw new BizException(40001, "一次最多换 " + MAX_BATCH + " 个文件地址");
         }
         int ttl = req.getTtlSeconds() == null ? 300 : req.getTtlSeconds();
-        Map<String, String> urls = signedUrlService.signBatch(inputs, ttl);
+        Map<String, String> urls = signedUrlService.signBatch(cu, inputs, ttl);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("ttlSeconds", Math.max(60, Math.min(ttl, 600)));

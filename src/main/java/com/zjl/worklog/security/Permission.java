@@ -37,6 +37,11 @@ public enum Permission {
             "新建/修改/停用工作分类及其填写模板", "系统管理", false),
     TICKET_CHANNEL_MANAGE("ticketChannel.manage", "登记渠道维护", Role.DEPT_ADMIN,
             "新建/修改手机端问题登记渠道与二维码", "系统管理", false),
+    // 安全审计 H-9/M-4 新增收口点：台账与文档的“写”默认收给科室管理员，读仍对登录用户开放
+    SUPPLIER_MANAGE("supplier.manage", "供应商台账维护", Role.DEPT_ADMIN,
+            "新建/修改/删除/启停供应商及其联系人", "系统管理", false),
+    DBDOC_MANAGE("dbDoc.manage", "数据库文档维护", Role.DEPT_ADMIN,
+            "导入/保存/删除数据库文档，维护业务系统与数据库资产", "系统管理", false),
     // ── 服务工单 ───────────────────────────────────────────────
     // 下限刻意保持 USER：现网是「谁先看到谁先受理」的互助模式，默认不改它的行为。
     // 真正的意义是把这道门做成可配置的——管理员想把受理收回到「只有科室管理员」，

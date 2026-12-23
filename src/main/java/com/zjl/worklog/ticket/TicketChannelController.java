@@ -21,11 +21,9 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import jakarta.servlet.http.HttpServletRequest;
-import java.net.InetAddress;
-import java.net.NetworkInterface;
+import org.springframework.beans.factory.annotation.Value;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +42,13 @@ import java.util.Map;
 @RequestMapping("/api/ticket-channels")
 public class TicketChannelController {
 
+    /**
+     * 显式配置的手机端可达 origin 白名单（逗号分隔，如 http://192.168.1.10:8080）。
+     * 不再枚举网卡：内网网段属于拓扑信息，不该无条件吐给每个登录用户。
+     */
+    @Value("${ticket.lan-origins:}")
+    private String lanOriginsConfig;
+
     private final TicketChannelMapper channelMapper;
     private final DeptMapper deptMapper;
 
@@ -53,38 +58,27 @@ public class TicketChannelController {
     }
 
     /**
-     * 本机局域网 origin，给管理端在 localhost 下生成手机能打开的二维码。
-     * 走 Vite 代理时端口会是后端端口，开发服务器另有 /__dev/public-origin，前端会优先用那个。
+     * 手机端可达 origin，给管理端生成手机能打开的二维码。
+     * 只回配置白名单 ticket.lan-origins；未配置时仅返回当前请求自身的 origin，
+     * 不枚举网卡，避免把内网拓扑泄露给每个登录用户。前端仍可手填 IP。
      */
     @GetMapping("/lan-origins")
     public ApiResponse<List<String>> lanOrigins(HttpServletRequest req) {
         requireLogin();
-        String scheme = req.getScheme();
-        int port = req.getLocalPort();
         List<String> origins = new ArrayList<>();
-        try {
-            Enumeration<NetworkInterface> nics = NetworkInterface.getNetworkInterfaces();
-            while (nics != null && nics.hasMoreElements()) {
-                NetworkInterface nic = nics.nextElement();
-                if (!nic.isUp() || nic.isLoopback()) {
-                    continue;
-                }
-                Enumeration<InetAddress> addrs = nic.getInetAddresses();
-                while (addrs.hasMoreElements()) {
-                    InetAddress addr = addrs.nextElement();
-                    if (addr.isLoopbackAddress() || addr.isLinkLocalAddress() || addr.getHostAddress().contains(":")) {
-                        continue;
-                    }
-                    String origin = scheme + "://" + addr.getHostAddress()
-                            + ((("http".equals(scheme) && port == 80) || ("https".equals(scheme) && port == 443))
-                            ? "" : ":" + port);
-                    if (!origins.contains(origin)) {
-                        origins.add(origin);
-                    }
+        if (lanOriginsConfig != null && !lanOriginsConfig.isBlank()) {
+            for (String item : lanOriginsConfig.split(",")) {
+                String origin = item.trim();
+                if (!origin.isEmpty() && !origins.contains(origin)) {
+                    origins.add(origin);
                 }
             }
-        } catch (Exception ignored) {
-            // 枚举失败时前端仍可手填 IP
+        } else {
+            String scheme = req.getScheme();
+            int port = req.getServerPort();
+            origins.add(scheme + "://" + req.getServerName()
+                    + ((("http".equals(scheme) && port == 80) || ("https".equals(scheme) && port == 443))
+                    ? "" : ":" + port));
         }
         origins.sort(Comparator.comparingInt(TicketChannelController::lanOriginRank).thenComparing(String::compareTo));
         return ApiResponse.ok(origins);

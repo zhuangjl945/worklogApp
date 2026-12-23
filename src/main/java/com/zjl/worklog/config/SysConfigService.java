@@ -32,6 +32,8 @@ public class SysConfigService {
 
     /** 登录有效期（秒） */
     public static final String KEY_JWT_EXPIRE_SECONDS = "jwt_expire_seconds";
+    /** 审计日志（操作/登录）保留天数；不在参数页展示，插库即生效，默认 180 */
+    public static final String KEY_AUDIT_RETAIN_DAYS = "audit_retain_days";
     /** OSS 直传单文件大小上限（MB） */
     public static final String KEY_MAX_FILE_SIZE_MB = "max_file_size_mb";
     /** 单 IP 在窗口内允许的提交次数 */

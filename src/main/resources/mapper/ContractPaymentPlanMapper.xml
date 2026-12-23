@@ -75,6 +75,26 @@
         WHERE id = #{id}
     </update>
 
+    <!-- 带状态守卫的登记更新：recorded=true 要求库里已登记(20)，false 要求未登记(<>20) -->
+    <update id="updateRecordGuarded">
+        UPDATE contract_payment_plan
+        <set>
+            <if test="plan.actualDate != null">actual_date = #{plan.actualDate},</if>
+            <if test="plan.actualAmount != null">actual_amount = #{plan.actualAmount},</if>
+            <if test="plan.voucherNo != null">voucher_no = #{plan.voucherNo},</if>
+            <if test="plan.payMethod != null">pay_method = #{plan.payMethod},</if>
+            <if test="plan.remark != null">remark = #{plan.remark},</if>
+            <if test="plan.recordedBy != null">recorded_by = #{plan.recordedBy},</if>
+            <if test="plan.recordedTime != null">recorded_time = #{plan.recordedTime},</if>
+            <if test="plan.status != null">status = #{plan.status},</if>
+        </set>
+        WHERE id = #{plan.id}
+        <choose>
+            <when test="recorded">AND status = 20</when>
+            <otherwise>AND (status IS NULL OR status &lt;&gt; 20)</otherwise>
+        </choose>
+    </update>
+
     <update id="updateStatus">
         UPDATE contract_payment_plan
         SET status = #{status}

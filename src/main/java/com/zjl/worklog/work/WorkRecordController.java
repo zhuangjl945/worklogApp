@@ -3,6 +3,7 @@ package com.zjl.worklog.work;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.zjl.worklog.common.api.ApiResponse;
+import com.zjl.worklog.common.api.PageParams;
 import com.zjl.worklog.common.api.PageResponse;
 import com.zjl.worklog.common.exception.BizException;
 import com.zjl.worklog.security.CurrentUser;
@@ -84,8 +85,12 @@ public class WorkRecordController {
             @RequestParam(required = false) String scope
     ) {
         CurrentUser cu = requireLogin();
-        if (page < 1) page = 1;
-        if (size < 1) size = 10;
+        // 分页收口（审计 M-5）：page/size 统一夹边界，offset 不会溢出、单页不会拉全表
+        page = PageParams.page(page);
+        size = PageParams.size(size);
+        // LIKE 转义（审计 L-9）：关键字由服务端包 %...%，输入里的 %/_/反斜杠一律按字面匹配
+        String titleLike = (title == null || title.isBlank()) ? null
+                : "%" + escapeLike(title.trim()) + "%";
         // 范围只按登录态里的科室/角色放开，deptId 不接受外部传参，否则任何人都能翻别科室的记录
         Long userId = cu.getId();
         Long deptId = null;
@@ -101,11 +106,11 @@ public class WorkRecordController {
             requirePermission(cu, Permission.BOARD_SCOPE_ALL, null);
             userId = null;
         }
-        long total = recordMapper.count(userId, deptId, categoryId, categoryIds, statusIds, title, createTimeFrom, createTimeTo, isImportant, overdue, dueBefore);
+        long total = recordMapper.count(userId, deptId, categoryId, categoryIds, statusIds, titleLike, createTimeFrom, createTimeTo, isImportant, overdue, dueBefore);
         long offset = (page - 1) * size;
         List<WorkRecord> records = total == 0
                 ? List.of()
-                : recordMapper.selectPage(offset, size, userId, deptId, categoryId, categoryIds, statusIds, title, createTimeFrom, createTimeTo, isImportant, overdue, dueBefore);
+                : recordMapper.selectPage(offset, size, userId, deptId, categoryId, categoryIds, statusIds, titleLike, createTimeFrom, createTimeTo, isImportant, overdue, dueBefore);
         var views = records.stream().map(WorkRecordDTO::new).toList();
         return ApiResponse.ok(PageResponse.of(page, size, total, views));
     }
@@ -287,7 +292,6 @@ public class WorkRecordController {
                 req.getContent(), req.getEndTime(), req.getImageUrls());
         WorkRecord update = new WorkRecord();
         update.setId(id);
-        update.setUserId(cu.getId());
         update.setBizDeptId(req.getBizDeptId());
         update.setCategoryId(req.getCategoryId());
         update.setStatusId(req.getStatusId());
@@ -308,7 +312,6 @@ public class WorkRecordController {
         requireWritable(id, cu);
         WorkRecord update = new WorkRecord();
         update.setId(id);
-        update.setUserId(cu.getId());
         update.setStatusId(req.getStatusId());
         recordMapper.update(update);
         return ApiResponse.ok(true);
@@ -424,6 +427,11 @@ public class WorkRecordController {
     }
 
     // --- Helper Methods ---
+    /** LIKE 通配符转义：反斜杠、%、_ 全部按字面处理（审计 L-9） */
+    private static String escapeLike(String raw) {
+        return raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
     private CurrentUser requireLogin() {
         CurrentUser cu = UserContext.get();
         if (cu == null) {

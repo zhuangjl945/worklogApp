@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zjl.worklog.common.api.PageResponse;
 import com.zjl.worklog.common.exception.BizException;
 import com.zjl.worklog.security.CurrentUser;
+import com.zjl.worklog.security.Role;
 import com.zjl.worklog.ticket.dto.PublicSubmitRequest;
 import com.zjl.worklog.ticket.dto.TicketFlowRules;
 import com.zjl.worklog.ticket.dto.TicketFormRules;
@@ -245,7 +246,7 @@ public class TicketService {
         }
 
         // 2. 填表凭证：令牌里记录的渠道才是本次提交的渠道，客户端传来的任何渠道信息都不作数
-        Long channelId = formTokenService.require(req.getFormToken());
+        Long channelId = formTokenService.require(req.getFormToken(), ip);
         TicketChannelEntity channel = channelService.requireEnabledById(channelId);
 
         // 2.1 必填项全部来自「参数配置 → 登记表单」：请求体注解只留硬上限，
@@ -670,11 +671,21 @@ public class TicketService {
         return view;
     }
 
-    /** 科室边界：工单不属于该科室就当作不存在，不给「存在但无权」的信息泄露 */
-    public ServiceTicketEntity requireInDept(Long ticketId, Long deptId) {
+    /**
+     * 科室边界：工单不属于该科室就当作不存在，不给「存在但无权」的信息泄露。
+     * fail-closed（安全审计 H-4）：管理员放行；其他角色必须已分配科室且与工单科室一致，
+     * 无科室账号（deptId=null）一律按不存在处理，不再被解释成“可看全部”。
+     */
+    public ServiceTicketEntity requireInDept(Long ticketId, CurrentUser cu) {
         ServiceTicketEntity ticket = ticketId == null ? null : ticketMapper.selectById(ticketId);
-        if (ticket == null || (deptId != null && !deptId.equals(ticket.getDeptId()))) {
+        if (ticket == null) {
             throw new BizException(40401, "工单不存在或无权访问");
+        }
+        if (cu == null || cu.getRole() != Role.ADMIN) {
+            Long deptId = cu == null ? null : cu.getDeptId();
+            if (deptId == null || !deptId.equals(ticket.getDeptId())) {
+                throw new BizException(40401, "工单不存在或无权访问");
+            }
         }
         return ticket;
     }

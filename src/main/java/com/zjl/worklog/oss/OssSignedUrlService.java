@@ -5,6 +5,7 @@ import com.aliyun.oss.OSS;
 import com.aliyun.oss.OSSClientBuilder;
 import com.aliyun.oss.model.GeneratePresignedUrlRequest;
 import com.zjl.worklog.common.exception.BizException;
+import com.zjl.worklog.security.CurrentUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -36,6 +37,12 @@ public class OssSignedUrlService {
 
     private static final Logger log = LoggerFactory.getLogger(OssSignedUrlService.class);
 
+    private final OssAccessService accessService;
+
+    public OssSignedUrlService(OssAccessService accessService) {
+        this.accessService = accessService;
+    }
+
     /** 下限：太短会在页面还没渲染完就过期 */
     private static final int MIN_TTL_SECONDS = 60;
     /** 上限：签名地址会被写进浏览器历史与代理日志，不给它长时间有效 */
@@ -63,7 +70,7 @@ public class OssSignedUrlService {
      *
      * @return 原始入参 -> 签名地址（越权或地址非法时为 null），顺序与入参一致
      */
-    public Map<String, String> signBatch(Collection<String> urlOrKeys, Integer ttlSeconds) {
+    public Map<String, String> signBatch(CurrentUser cu, Collection<String> urlOrKeys, Integer ttlSeconds) {
         Map<String, String> out = new LinkedHashMap<>();
         if (urlOrKeys == null || urlOrKeys.isEmpty()) {
             return out;
@@ -87,6 +94,9 @@ public class OssSignedUrlService {
             inputToKey.put(input, key);
             toSign.add(key);
         }
+
+        // 读授权：不命中业务归属/上传登记的 key 剔出签名清单，对应条目回填 null
+        toSign.retainAll(accessService.filterReadable(cu, toSign));
 
         Map<String, String> signedByKey = new LinkedHashMap<>();
         OSS ossClient = new OSSClientBuilder().build(clientEndpoint(), accessKeyId, accessKeySecret);
@@ -115,7 +125,11 @@ public class OssSignedUrlService {
                 log.warn("拒绝签名越权或非法对象地址 input={}", e.getKey());
                 out.put(e.getKey(), null);
             } else {
-                out.put(e.getKey(), signedByKey.get(key));
+                String signed = signedByKey.get(key);
+                if (signed == null) {
+                    log.warn("拒绝签名无读取权限的对象地址 input={}", e.getKey());
+                }
+                out.put(e.getKey(), signed);
             }
         }
         return out;

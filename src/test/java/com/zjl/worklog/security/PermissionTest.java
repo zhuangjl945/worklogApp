@@ -59,7 +59,7 @@ class PermissionTest {
         }
         assertFalse(keys.contains(Permission.NONE.getKey()));
         // 数量变了要同步 README 的权限点表格与权限设置页
-        assertEquals(12, keys.size(), "权限点数量与文档不一致：README「权限设置」小节");
+        assertEquals(14, keys.size(), "权限点数量与文档不一致：README「权限设置」小节");
     }
 
     @Test

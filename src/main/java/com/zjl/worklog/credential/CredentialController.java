@@ -1,6 +1,7 @@
 package com.zjl.worklog.credential;
 
 import com.zjl.worklog.common.api.ApiResponse;
+import com.zjl.worklog.common.api.PageParams;
 import com.zjl.worklog.common.api.PageResponse;
 import com.zjl.worklog.common.exception.BizException;
 import com.zjl.worklog.credential.entity.CredentialEntity;
@@ -98,6 +99,9 @@ public class CredentialController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
 
+        // 分页收口（审计 M-5）：夹边界后再算 offset，杜绝 int 溢出成负数
+        page = (int) PageParams.page(page);
+        size = (int) PageParams.size(size);
         int offset = (page - 1) * size;
         int total = credentialMapper.countByFilter(keyword, category);
         List<CredentialEntity> entities = credentialMapper.selectPage(keyword, category, offset, size);

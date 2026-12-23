@@ -31,6 +31,7 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    JwtTokenService tokenService,
+                                                   TokenRevocationService revocationService,
                                                    ObjectMapper objectMapper) throws Exception {
         http
                 .csrf(csrf -> csrf.disable())
@@ -58,9 +59,21 @@ public class SecurityConfig {
                                 "/api/public/**"
                         ).permitAll()
                         .requestMatchers("/api/**").authenticated()
-                        .anyRequest().permitAll()
+                        // SPA 前端路由（history 模式深链）：显式枚举放行，交给 SpaFallbackController 转发 index.html。
+                        // 新增一级前端路由时必须同步补这里，否则深链会被下面的默认拒绝挡成 403。
+                        .requestMatchers(
+                                "/home", "/work-records", "/tickets", "/tickets/**", "/board",
+                                "/supplier/**", "/db-doc/**", "/sql-snippets",
+                                "/contract/**", "/credential",
+                                "/depts", "/users", "/user-roles", "/work-categories",
+                                "/ticket-channels", "/sys-configs", "/permissions", "/audit-logs",
+                                "/reports/**"
+                        ).permitAll()
+                        // 默认拒绝（安全审计 M-2）：未枚举的路径一律 403，
+                        // 不再把 /actuator、/.git 之类的探测请求兜底成 index.html
+                        .anyRequest().denyAll()
                 )
-                .addFilterBefore(new JwtAuthFilter(tokenService), UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new JwtAuthFilter(tokenService, revocationService), UsernamePasswordAuthenticationFilter.class)
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((request, response, authException) -> {
                             try {

@@ -1,5 +1,7 @@
 package com.zjl.worklog.ticket;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 
 /**
@@ -98,7 +100,10 @@ public final class TicketQueryCode {
         if (storedHash == null || storedHash.isEmpty() || normalize(raw).isEmpty()) {
             return false;
         }
-        return storedHash.equals(digest(raw));
+        // 定长常量时间比对，避免 String.equals 的短路特性泄露摘要前缀信息
+        return MessageDigest.isEqual(
+                storedHash.getBytes(StandardCharsets.UTF_8),
+                digest(raw).getBytes(StandardCharsets.UTF_8));
     }
 
     /** 随机 6 位数字，蜜罐假号与「帮我生成」兜底共用；避开弱口令 */
@@ -109,6 +114,7 @@ public final class TicketQueryCode {
                 return code;
             }
         }
-        return "802719";
+        // 20 次仍撞弱口令的概率趋近于零；真发生说明随机源异常，绝不能回落到固定密码
+        throw new IllegalStateException("生成查询密码失败，请重试");
     }
 }

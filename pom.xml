@@ -21,6 +21,8 @@
         <java.version>17</java.version>
         <mybatis-spring-boot.version>3.0.3</mybatis-spring-boot.version>
         <jjwt.version>0.11.5</jjwt.version>
+        <!-- 覆盖 Boot 3.5.10 自带的 Tomcat 10.1.50，升到修复版（安全审计 H-8：CVE-2026-76183 修复于 10.1.60，取当前最新 10.1.62） -->
+        <tomcat.version>10.1.62</tomcat.version>
     </properties>
 
     <dependencyManagement>
@@ -37,6 +39,13 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
+            <exclusions>
+                <!-- 安全审计 H-8：项目没有 WebSocket 端点，移除内嵌 WS 模块以消除其攻击面 -->
+                <exclusion>
+                    <groupId>org.apache.tomcat.embed</groupId>
+                    <artifactId>tomcat-embed-websocket</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
 
         <dependency>

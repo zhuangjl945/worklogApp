@@ -16,6 +16,12 @@ import java.util.Base64;
 @ConfigurationProperties(prefix = "credential")
 public class CredentialCryptoProps {
 
+    /**
+     * 曾随仓库公开过的脚手架默认密钥，视同已泄露：
+     * 即使格式合法也必须拒绝启动，否则历史密文可被任何拿到旧仓库的人解密。
+     */
+    private static final String LEAKED_DEFAULT_KEY = "zCAr4rIAXLyg+KdcTSdYfuKrgi8F1bzOzUR1gnEAwi4=";
+
     /** Base64 编码的 32 字节 AES-256 密钥 */
     private String aesKey;
 
@@ -44,7 +50,13 @@ public class CredentialCryptoProps {
     void validate() {
         if (aesKey == null || aesKey.isBlank()) {
             throw new IllegalStateException(
-                    "凭据保管库密钥未配置：credential.aes-key 不能为空，请设置环境变量 CREDENTIAL_AES_KEY");
+                    "凭据保管库密钥未配置：credential.aes-key 不能为空，请设置环境变量 CREDENTIAL_AES_KEY"
+                            + "（Base64 编码的 32 字节随机密钥，生成方式见 application.yml.example）");
+        }
+        if (LEAKED_DEFAULT_KEY.equals(aesKey.trim())) {
+            throw new IllegalStateException(
+                    "凭据保管库密钥仍是已随仓库泄露的历史默认值，必须更换：请生成新的随机密钥并设置环境变量 CREDENTIAL_AES_KEY，"
+                            + "并按 README「凭据密钥轮换」步骤用旧密钥解密、新密钥重新加密存量凭据");
         }
         try {
             byte[] decoded = Base64.getDecoder().decode(aesKey);

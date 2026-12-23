@@ -119,6 +119,20 @@
         LIMIT 1
     </select>
 
+    <!-- 行锁查询：金额校验前锁住合同行（须在事务内调用） -->
+    <select id="selectByIdForUpdate" resultMap="ContractMainEntityMap">
+        SELECT id, contract_no, contract_name, contract_type, contract_direction,
+               customer_id, customer_name, supplier_id, supplier_name,
+               contract_amount, start_date, end_date, is_long_term, sign_date,
+               status, payment_terms, payment_schedule, contract_file_url,
+               dept_id, manager_id, renew_from_id, renew_count,
+               created_by, created_time, updated_by, updated_time, deleted
+        FROM contract_main
+        WHERE id = #{id} AND deleted = 0
+        LIMIT 1
+        FOR UPDATE
+    </select>
+
     <select id="selectByContractNo" resultMap="ContractMainEntityMap">
         SELECT id, contract_no, contract_name, contract_type, contract_direction,
                customer_id, customer_name, supplier_id, supplier_name,

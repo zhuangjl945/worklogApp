@@ -23,7 +23,8 @@ Spring Boot 3 + Vue 3 的医院信息运维管理平台：日常工作记录、�
 - **报表**：工作量分类统计（ECharts），跨科室筛选受权限控制
 - **系统管理**：科室树、员工、人员角色、参数配置、权限设置、登记渠道（二维码）
 - **文件**：阿里云 OSS 直传；手机拍照走访客 policy
-- **认证**：JWT；口令 BCrypt（存量明文启动时迁移）
+- **认证**：JWT；图形验证码 + IP 限速 + 账号/IP 失败锁定防爆破；口令 BCrypt（存量明文启动时迁移）
+- **操作日志 / 登录日志**：所有写操作自动留痕（谁、何时、哪个模块、成败、IP、参数摘要），敏感参数（密码/token 等）脱敏，登录成功与失败都记录；仅系统管理员可查（系统管理 → 操作日志），默认保留 180 天，每日凌晨自动清理，保留天数可在参数配置 `audit_retain_days` 调整
 - **数据库文档**：按「业务系统 → 数据库用户 → 表」三级归档的表结构目录。SQL DDL 解析引擎自动提取表名、字段、索引、注释并生成 ER 关系图，支持 MySQL / Oracle / PostgreSQL / SQL Server / 达梦建表脚本，逐条语句隔离解析，单条不认识的写法只跳过该条并在页面提示，不会整份报错
 - **表结构增量合并**：重复分析同一张表只更新真正变了的部分（`db_table_doc` 按「库用户 + 表名」唯一），没变只累加被分析次数，变了才写一条 `db_table_version` 历史快照并给出差异摘要（新增/删除/变更了哪一列、哪个索引）；脚本里写了 `用户.表名` 限定名的会按用户各自归位，目录里没有的库用户可在同一系统下自动建档。两种合并方式：增量合并（只增改脚本里出现的表）与整库对账（额外把本次没出现的表标为「疑似下线」，不物理删除）
 - **Excel 数据字典导入**：现场拿到的常常不是建表脚本，而是厂商给的《表结构说明.xlsx》。SQL 分析页切到「Excel 数据字典」，下载模板照填，浏览器本地解析成表结构后走同一套增量合并：表名/字段名/类型/长度/可空/默认值/注释/主键/索引名/索引类型逐列识别，合并单元格（表名、库用户只写首行）自动继承，`数据库用户` 列填了就直接归位（和脚本里写 `HIS.USER_INFO` 一个效果），一次最多 500 张表。文件不出本机，后端不引额外依赖。
@@ -164,6 +165,9 @@ cp src/main/resources/application.yml.example src/main/resources/application.yml
 | `MYSQL_PROD_USER` / `MYSQL_PROD_PASS` | 数据库账号 |
 | `JWT_SECRET` | **必填**，≥32 字节随机串；不合格会直接拒绝启动（`JwtProps`） |
 | `ALIYUN_OSS_ACCESS_KEY_ID` / `SECRET` | 上传附件时必填 |
+| `CREDENTIAL_AES_KEY` | **必填**，Base64 编码的 32 字节随机密钥（凭据保管库）。未配置或沿用已泄露的历史默认值会直接拒绝启动（`CredentialCryptoProps`） |
+| `SERVER_ADDRESS` | 可选，默认 `127.0.0.1`（由 Nginx 对外）。本机直连开发时设 `0.0.0.0` |
+| `TICKET_LAN_ORIGINS` | 可选，逗号分隔的完整 origin 白名单（如 `http://192.168.1.10:8080`），手机端登记页展示的局域网备选地址。不配置则只返回请求自身 origin，不枚举网卡（审计 M-10） |
 | `cors.allowed-origins` | 留空 = 只允许同源（当前推荐）。H5 与 API 不同域时再配 |
 
 生成 JWT 密钥：
@@ -178,7 +182,26 @@ cp src/main/resources/application.yml.example src/main/resources/application.yml
 openssl rand -base64 48
 ```
 
-经 Nginx 反代时保持 `server.forward-headers-strategy: framework`，后端只监听本机，由 Nginx 对外；否则客户端可伪造 `X-Forwarded-For` 绕过手机端 IP 限流。
+生成凭据保管库密钥（`CREDENTIAL_AES_KEY`）：
+
+```powershell
+# PowerShell：32 字节随机数转 Base64
+$b = New-Object byte[] 32; [Security.Cryptography.RNGCryptoServiceProvider]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+```
+
+```bash
+# Linux / macOS
+openssl rand -base64 32
+```
+
+**凭据密钥轮换**（历史默认密钥已随仓库泄露，凡用过默认值加密的部署必须执行）：
+
+1. 用旧密钥启动一个临时实例（旧密钥仅临时放行于隔离环境），通过凭据导出/查看功能取得明文清单；
+2. 生成新密钥并设置 `CREDENTIAL_AES_KEY`，重启正式实例；
+3. 在凭据保管库中逐条重新录入（保存即用新密钥加密），核对无误后销毁明文清单；
+4. 视同旧密文已泄露：通知相关人员更换对应系统的真实口令。
+
+经 Nginx 反代时保持 `server.forward-headers-strategy: framework`，后端只监听本机（默认 `server.address=127.0.0.1`），由 Nginx 对外；否则客户端可伪造 `X-Forwarded-For` 绕过手机端 IP 限流。
 
 ### 4. 启动后端
 
@@ -283,6 +306,8 @@ npm run dev
 | `dept.manage` | ADMIN | 科室 |
 | `sysConfig.manage` | ADMIN | 参数配置 |
 | `credential.manage` | ADMIN | 凭据保管库（列表、解密、增删改） |
+| `supplier.manage` | DEPT_ADMIN | 供应商台账维护（新建/修改/删除/启停及联系人） |
+| `dbDoc.manage` | DEPT_ADMIN | 数据库文档维护（导入/保存/删除、业务系统与数据库资产） |
 | `permission.manage` | ADMIN（不可调） | 权限设置本身 |
 | `workCategory.manage` | DEPT_ADMIN | 工作分类 |
 | `ticketChannel.manage` | DEPT_ADMIN | 登记渠道 |

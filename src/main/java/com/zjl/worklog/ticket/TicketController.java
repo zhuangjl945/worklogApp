@@ -124,7 +124,7 @@ public class TicketController {
     @GetMapping("/{id}")
     public ApiResponse<TicketView> detail(@PathVariable Long id) {
         CurrentUser cu = requireLogin();
-        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         return ApiResponse.ok(ticketService.detail(ticket));
     }
 
@@ -134,7 +134,7 @@ public class TicketController {
     @PostMapping("/{id}/accept")
     public ApiResponse<Map<String, Object>> accept(@PathVariable Long id) {
         CurrentUser cu = requireLogin();
-        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         Long recordId = ticketService.accept(ticket, cu);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("workRecordId", recordId);
@@ -146,7 +146,7 @@ public class TicketController {
     @PostMapping("/{id}/assign")
     public ApiResponse<Boolean> assign(@PathVariable Long id, @Valid @RequestBody AssignRequest req) {
         CurrentUser cu = requireLogin();
-        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         ticketService.assign(ticket, req.getToUserId(), req.getRemark(), cu);
         return ApiResponse.ok(true);
     }
@@ -157,7 +157,7 @@ public class TicketController {
     @PostMapping("/{id}/reply")
     public ApiResponse<Boolean> reply(@PathVariable Long id, @Valid @RequestBody ReplyRequest req) {
         CurrentUser cu = requireLogin();
-        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         ticketService.reply(ticket, req.getRemark(), req.getImageKeys(),
                 req.getVisibleToReporter() == null || req.getVisibleToReporter(), cu);
         return ApiResponse.ok(true);
@@ -168,7 +168,7 @@ public class TicketController {
     @PostMapping("/{id}/done")
     public ApiResponse<Boolean> done(@PathVariable Long id, @Valid @RequestBody RemarkRequest req) {
         CurrentUser cu = requireLogin();
-        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         ticketService.done(ticket, req.getRemark(), cu);
         return ApiResponse.ok(true);
     }
@@ -178,7 +178,7 @@ public class TicketController {
     @PostMapping("/{id}/reject")
     public ApiResponse<Boolean> reject(@PathVariable Long id, @Valid @RequestBody RejectRequest req) {
         CurrentUser cu = requireLogin();
-        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         ticketService.reject(ticket, req.getReason(), cu);
         return ApiResponse.ok(true);
     }
@@ -188,7 +188,7 @@ public class TicketController {
     @PostMapping("/{id}/close")
     public ApiResponse<Boolean> close(@PathVariable Long id) {
         CurrentUser cu = requireLogin();
-        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         ticketService.close(ticket, cu);
         return ApiResponse.ok(true);
     }
@@ -199,7 +199,7 @@ public class TicketController {
     @PostMapping("/{id}/to-record")
     public ApiResponse<Map<String, Object>> toRecord(@PathVariable Long id) {
         CurrentUser cu = requireLogin();
-        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         Long recordId = ticketService.toRecord(ticket, cu);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("workRecordId", recordId);
@@ -216,7 +216,7 @@ public class TicketController {
     public org.springframework.http.ResponseEntity<byte[]> image(@PathVariable Long id,
                                                                 @RequestParam String key) {
         CurrentUser cu = requireLogin();
-        com.zjl.worklog.ticket.entity.ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        com.zjl.worklog.ticket.entity.ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         if (ticketService.findImage(ticket, key) == null) {
             throw new BizException(40303, "图片不属于该工单");
         }

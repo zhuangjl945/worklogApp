@@ -80,15 +80,16 @@ public class PublicTicketController {
 
     /** 表单配置：渠道名 + 可选问题类型 + 必填规则 */
     @GetMapping("/meta")
-    public ApiResponse<TicketMetaView> meta(@RequestParam String formToken) {
-        Long channelId = formTokenService.require(formToken);
+    public ApiResponse<TicketMetaView> meta(@RequestParam String formToken, HttpServletRequest request) {
+        Long channelId = formTokenService.require(formToken, clientIp(request));
         return ApiResponse.ok(ticketService.meta(channelService.requireEnabledById(channelId)));
     }
 
     /** 图片直传签名：只允许图片、只有 5MB、目录锁死在本渠道 */
     @PostMapping("/upload-policy")
-    public ApiResponse<Map<String, Object>> uploadPolicy(@Valid @RequestBody UploadPolicyRequest req) {
-        Long channelId = formTokenService.require(req.getFormToken());
+    public ApiResponse<Map<String, Object>> uploadPolicy(@Valid @RequestBody UploadPolicyRequest req,
+                                                         HttpServletRequest request) {
+        Long channelId = formTokenService.require(req.getFormToken(), clientIp(request));
         TicketChannelEntity channel = channelService.requireEnabledById(channelId);
         if (!rateLimiter.acquire("upload:ch:" + channelId, 120, 60)) {
             throw new BizException(42901, "上传过于频繁，请稍后再试");
@@ -103,8 +104,9 @@ public class PublicTicketController {
      * <p>没有登录态，保险三层：填表凭证绑渠道、key 必须落在本渠道目录、引用检查拦已入库的图。
      */
     @PostMapping("/delete-object")
-    public ApiResponse<Boolean> deleteObject(@Valid @RequestBody DeleteObjectRequest req) {
-        Long channelId = formTokenService.require(req.getFormToken());
+    public ApiResponse<Boolean> deleteObject(@Valid @RequestBody DeleteObjectRequest req,
+                                             HttpServletRequest request) {
+        Long channelId = formTokenService.require(req.getFormToken(), clientIp(request));
         TicketChannelEntity channel = channelService.requireEnabledById(channelId);
         if (!rateLimiter.acquire("delete:ch:" + channelId, 60, 60)) {
             throw new BizException(42901, "操作过于频繁，请稍后再试");

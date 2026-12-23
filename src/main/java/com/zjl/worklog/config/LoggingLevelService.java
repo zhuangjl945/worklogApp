@@ -56,6 +56,15 @@ public class LoggingLevelService {
         LogLevel app = parse(sysConfig.getString(GROUP, KEY_APP, "INFO"), LogLevel.INFO);
         LogLevel sql = parse(sysConfig.getString(GROUP, KEY_SQL, "WARN"), LogLevel.WARN);
 
+        // 审计 L-5：应用/SQL 日志禁止 DEBUG/TRACE——那会把患者明细、SQL 绑定参数整行刷进日志文件；
+        // 参数页即使写了 DEBUG 也在这里钳回 INFO，需要排障时改 yml 并走变更流程
+        if (app == LogLevel.DEBUG || app == LogLevel.TRACE) {
+            app = LogLevel.INFO;
+        }
+        if (sql == LogLevel.DEBUG || sql == LogLevel.TRACE) {
+            sql = LogLevel.INFO;
+        }
+
         loggingSystem.setLogLevel(LoggingSystem.ROOT_LOGGER_NAME, root);
         loggingSystem.setLogLevel(LOGGER_APP, app);
         loggingSystem.setLogLevel(LOGGER_MYBATIS, sql);

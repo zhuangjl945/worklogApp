@@ -1,5 +1,6 @@
 package com.zjl.worklog.auth;
 
+import com.zjl.worklog.audit.AuditService;
 import com.zjl.worklog.auth.dto.CaptchaResponse;
 import com.zjl.worklog.auth.dto.LoginRequest;
 import com.zjl.worklog.auth.dto.LoginResponse;
@@ -9,6 +10,7 @@ import com.zjl.worklog.security.CurrentUser;
 import com.zjl.worklog.security.JwtTokenService;
 import com.zjl.worklog.security.PasswordService;
 import com.zjl.worklog.security.Role;
+import com.zjl.worklog.security.TokenRevocationService;
 import com.zjl.worklog.security.UserContext;
 import com.zjl.worklog.user.entity.UserEntity;
 import com.zjl.worklog.user.mapper.UserMapper;
@@ -29,19 +31,24 @@ public class AuthController {
     private final JwtTokenService tokenService;
     private final LoginGuard loginGuard;
     private final LoginCaptchaService captchaService;
+    private final AuditService auditService;
+    private final TokenRevocationService tokenRevocationService;
 
     public AuthController(UserMapper userMapper,
                           PasswordService passwordService,
                           JwtTokenService tokenService,
                           LoginGuard loginGuard,
-                          LoginCaptchaService captchaService) {
+                          LoginCaptchaService captchaService,
+                          AuditService auditService,
+                          TokenRevocationService tokenRevocationService) {
         this.userMapper = userMapper;
         this.passwordService = passwordService;
         this.tokenService = tokenService;
         this.loginGuard = loginGuard;
         this.captchaService = captchaService;
+        this.auditService = auditService;
+        this.tokenRevocationService = tokenRevocationService;
     }
-
     @GetMapping("/captcha")
     public ApiResponse<CaptchaResponse> captcha() {
         LoginCaptchaService.Issued issued = captchaService.issue();
@@ -51,38 +58,48 @@ public class AuthController {
     @PostMapping("/login")
     public ApiResponse<LoginResponse> login(@Valid @RequestBody LoginRequest req, HttpServletRequest request) {
         String ip = clientIp(request);
-        loginGuard.checkAttempt(req.getUsername(), ip);
-        captchaService.verifyAndConsume(req.getCaptchaId(), req.getCaptchaCode());
+        String ua = request.getHeader("User-Agent");
+        // 登录成败都要留痕：失败原因直接存业务提示，排查撞库/锁定不用再翻应用日志
+        UserEntity user = null;
+        try {
+            loginGuard.checkAttempt(req.getUsername(), ip);
+            captchaService.verifyAndConsume(req.getCaptchaId(), req.getCaptchaCode());
 
-        UserEntity user = userMapper.selectByUsername(req.getUsername());
-        if (user == null) {
-            loginGuard.onFailure(req.getUsername(), ip);
-            throw new BizException(4001, "用户名或密码错误");
+            user = userMapper.selectByUsername(req.getUsername());
+            if (user == null) {
+                loginGuard.onFailure(req.getUsername(), ip);
+                throw new BizException(4001, "用户名或密码错误");
+            }
+            if (user.getStatus() != null && user.getStatus() == 0) {
+                loginGuard.onFailure(req.getUsername(), ip);
+                throw new BizException(4002, "账号已被禁用");
+            }
+            if (!passwordService.matchesAndUpgrade(user, req.getPassword())) {
+                loginGuard.onFailure(req.getUsername(), ip);
+                throw new BizException(4001, "用户名或密码错误");
+            }
+            loginGuard.onSuccess(req.getUsername(), ip);
+            auditService.recordLogin(user.getId(), user.getUsername(), user.getRealName(), ip, ua, true, null);
+
+            Role role = Role.of(user.getRole());
+            String token = tokenService.generateToken(user.getId(), user.getUsername(), user.getDeptId(), user.getRealName(), role);
+
+            // 刚签发的 token，生效角色必然等于库里角色，roleStale 恒为 false
+            LoginResponse.UserView userView = new LoginResponse.UserView(
+                    user.getId(), user.getUsername(), user.getRealName(), user.getDeptId(), user.getStatus(),
+                    role.name(), role.getLabel(), false
+            );
+
+            // expireIn 必须回传实际签进 token 的那个值：参数页把有效期调短之后，
+            // 还按 yml 报给前端就会出现「前端以为还有 8 小时，第 3 小时就 401」。
+            return ApiResponse.ok(new LoginResponse("Bearer", token, tokenService.effectiveExpireSeconds(), userView));
+        } catch (BizException e) {
+            // 验证码错误、锁定、账号不存在、口令错误都记；user 已查到就带上 ID 和姓名
+            auditService.recordLogin(user == null ? null : user.getId(), req.getUsername(),
+                    user == null ? null : user.getRealName(), ip, ua, false, e.getMsg());
+            throw e;
         }
-        if (user.getStatus() != null && user.getStatus() == 0) {
-            loginGuard.onFailure(req.getUsername(), ip);
-            throw new BizException(4002, "账号已被禁用");
-        }
-        if (!passwordService.matchesAndUpgrade(user, req.getPassword())) {
-            loginGuard.onFailure(req.getUsername(), ip);
-            throw new BizException(4001, "用户名或密码错误");
-        }
-        loginGuard.onSuccess(req.getUsername(), ip);
-
-        Role role = Role.of(user.getRole());
-        String token = tokenService.generateToken(user.getId(), user.getUsername(), user.getDeptId(), user.getRealName(), role);
-
-        // 刚签发的 token，生效角色必然等于库里角色，roleStale 恒为 false
-        LoginResponse.UserView userView = new LoginResponse.UserView(
-                user.getId(), user.getUsername(), user.getRealName(), user.getDeptId(), user.getStatus(),
-                role.name(), role.getLabel(), false
-        );
-
-        // expireIn 必须回传实际签进 token 的那个值：参数页把有效期调短之后，
-        // 还按 yml 报给前端就会出现「前端以为还有 8 小时，第 3 小时就 401」。
-        return ApiResponse.ok(new LoginResponse("Bearer", token, tokenService.effectiveExpireSeconds(), userView));
     }
-
     @GetMapping("/me")
     public ApiResponse<LoginResponse.UserView> me() {
         CurrentUser cu = UserContext.get();
@@ -107,7 +124,19 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    public ApiResponse<Boolean> logout() {
+    public ApiResponse<Boolean> logout(HttpServletRequest request) {
+        // 服务端吊销（审计 M-1）：前端清掉本地 token 还不够，旧 token 必须在服务端也失效
+        String auth = request.getHeader("Authorization");
+        if (auth != null && auth.startsWith("Bearer ")) {
+            String token = auth.substring(7).trim();
+            if (!token.isEmpty()) {
+                try {
+                    tokenRevocationService.revoke(token, tokenService.parseClaims(token));
+                } catch (Exception ignored) {
+                    // token 已过期或非法时无需吊销，登出照样成功
+                }
+            }
+        }
         return ApiResponse.ok(true);
     }
 

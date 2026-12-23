@@ -22,9 +22,11 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     private static final Logger log = LoggerFactory.getLogger(JwtAuthFilter.class);
 
     private final JwtTokenService tokenService;
+    private final TokenRevocationService revocationService;
 
-    public JwtAuthFilter(JwtTokenService tokenService) {
+    public JwtAuthFilter(JwtTokenService tokenService, TokenRevocationService revocationService) {
         this.tokenService = tokenService;
+        this.revocationService = revocationService;
     }
 
     @Override
@@ -51,6 +53,13 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                     String token = auth.substring(7).trim();
                     if (!token.isEmpty()) {
                         Claims claims = tokenService.parseClaims(token);
+
+                        // 吊销检查（审计 M-1）：登出/被管理员强制下线的 token 按未登录处理
+                        if (revocationService.isRevoked(token, claims)) {
+                            log.debug("JWT 已吊销，按未登录处理");
+                            filterChain.doFilter(request, response);
+                            return;
+                        }
 
                         Long userId = Long.valueOf(claims.getSubject());
                         String username = claims.get("username", String.class);

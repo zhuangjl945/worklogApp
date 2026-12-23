@@ -3,6 +3,7 @@ package com.zjl.worklog.contract;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zjl.worklog.common.api.ApiResponse;
+import com.zjl.worklog.common.api.PageParams;
 import com.zjl.worklog.common.api.PageResponse;
 import com.zjl.worklog.common.exception.BizException;
 import com.zjl.worklog.contract.entity.ContractMainEntity;
@@ -10,6 +11,7 @@ import com.zjl.worklog.contract.entity.ContractPaymentPlanEntity;
 import com.zjl.worklog.contract.mapper.ContractMainMapper;
 import com.zjl.worklog.contract.mapper.ContractPaymentPlanMapper;
 import com.zjl.worklog.security.CurrentUser;
+import com.zjl.worklog.security.Role;
 import com.zjl.worklog.security.UserContext;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -126,15 +128,24 @@ public class ContractController {
             @RequestParam(required = false) Long managerId,
             @RequestParam(required = false) Long deptId
     ) {
-        if (page < 1) page = 1;
-        if (size < 1) size = 10;
+        page = PageParams.page(page);
+        size = PageParams.size(size);
 
-        // 后端二次校验：强制使用当前用户的科室ID
+        // 后端二次校验：非管理员强制使用当前用户的科室ID；
+        // 未分配科室的非管理员一律拒绝（fail-closed），不允许借 deptId 参数看任意科室甚至全量
         CurrentUser cu = getCurrentUser();
-        Long effectiveDeptId = cu.getDeptId() != null ? cu.getDeptId() : deptId;
+        Long effectiveDeptId;
+        if (cu.getRole() == Role.ADMIN) {
+            effectiveDeptId = deptId; // 管理员可按科室筛选，不传则看全量
+        } else {
+            if (cu.getDeptId() == null) {
+                throw new BizException(40300, "当前用户未分配科室，无法查看合同");
+            }
+            effectiveDeptId = cu.getDeptId();
+        }
 
         long total = contractMainMapper.count(contractNo, contractName, status, contractDirection, supplierId, managerId, effectiveDeptId);
-        long offset = (page - 1) * size;
+        long offset = PageParams.offset(page, size);
 
         List<ContractMainEntity> records = total == 0 ? List.of() : 
             contractMainMapper.selectPage(offset, size, contractNo, contractName, status, contractDirection, supplierId, managerId, effectiveDeptId);
@@ -276,8 +287,13 @@ public class ContractController {
     public ApiResponse<List<ContractMainEntity>> expiring(
             @RequestParam(defaultValue = "30") int days,
             @RequestParam(defaultValue = "30") Integer status) {
-        // 后端二次校验：强制使用当前用户的科室ID
+        // 后端二次校验：强制使用当前用户的科室ID；
+        // 非管理员未分配科室时直接返回空，避免 deptId=null 被 mapper 解释成“全量”
         CurrentUser cu = getCurrentUser();
+        if (cu.getRole() != Role.ADMIN && cu.getDeptId() == null) {
+            return ApiResponse.ok(List.of());
+        }
+        days = Math.max(1, Math.min(days, 365));
         return ApiResponse.ok(contractMainMapper.selectExpiringWithDept(days, status, cu.getDeptId()));
     }
 
@@ -285,8 +301,12 @@ public class ContractController {
     public ApiResponse<List<ContractPaymentPlanEntity>> expiringPayments(
             @RequestParam(defaultValue = "30") int days,
             @RequestParam(defaultValue = "10") Integer status) {
-        // 后端二次校验：强制使用当前用户的科室ID
+        // 后端二次校验：强制使用当前用户的科室ID；非管理员未分配科室时直接返回空
         CurrentUser cu = getCurrentUser();
+        if (cu.getRole() != Role.ADMIN && cu.getDeptId() == null) {
+            return ApiResponse.ok(List.of());
+        }
+        days = Math.max(1, Math.min(days, 365));
         return ApiResponse.ok(contractPaymentPlanMapper.selectExpiringWithDept(days, status, cu.getDeptId()));
     }
 
@@ -294,6 +314,8 @@ public class ContractController {
 
     @GetMapping("/contract/{id}/payment-plans")
     public ApiResponse<List<ContractPaymentPlanEntity>> getPaymentPlans(@PathVariable Long id) {
+        // 付款计划含金额/凭证号等敏感信息，必须先过合同归属校验（安全审计 H-3）
+        getAndCheckContract(id);
         return ApiResponse.ok(contractPaymentPlanMapper.selectByContractId(id));
     }
 
@@ -302,10 +324,13 @@ public class ContractController {
     public ApiResponse<Boolean> recordPayment(@PathVariable Long id, @Valid @RequestBody RecordPaymentRequest req) {
         ContractPaymentPlanEntity plan = contractPaymentPlanMapper.selectById(id);
         if (plan == null) throw new BizException(40001, "付款计划不存在");
-        if (plan.getStatus() == 20) throw new BizException(40001, "该款项已登记，请勿重复操作");
+        // Integer 与 int 直接比较会在 status=null 时拆箱 NPE，用常量 equals 做 null 安全比较
+        if (Integer.valueOf(20).equals(plan.getStatus())) throw new BizException(40001, "该款项已登记，请勿重复操作");
 
         // 后端二次校验：校验付款计划对应合同的科室权限
         ContractMainEntity contract = getAndCheckContract(plan.getContractId());
+        // 锁住合同行，把同一合同的并发登记串行化，避免两笔并发都通过金额校验后合计超额
+        contractMainMapper.selectByIdForUpdate(contract.getId());
 
         // 校验累计金额
         BigDecimal currentSum = contractPaymentPlanMapper.sumActualAmountByContractId(plan.getContractId());
@@ -322,17 +347,34 @@ public class ContractController {
         plan.setRecordedTime(LocalDateTime.now());
         plan.setStatus(20); // 已付款/已收款
 
-        contractPaymentPlanMapper.updateRecord(plan);
+        // 带状态守卫更新：仅当库里仍未登记时才生效，并发重复登记在此兜底
+        if (contractPaymentPlanMapper.updateRecordGuarded(plan, false) == 0) {
+            throw new BizException(40001, "该款项已登记，请勿重复操作");
+        }
         return ApiResponse.ok(true);
     }
 
+    @Transactional
     @PutMapping("/payment-plan/{id}")
     public ApiResponse<Boolean> updatePaymentRecord(@PathVariable Long id, @Valid @RequestBody RecordPaymentRequest req) {
         ContractPaymentPlanEntity plan = contractPaymentPlanMapper.selectById(id);
         if (plan == null) throw new BizException(40001, "付款计划不存在");
+        // 修改入口只针对“已登记”的记录；未登记的走登记接口，避免绕过状态机写入实付金额（安全审计 L-4）
+        if (!Integer.valueOf(20).equals(plan.getStatus())) {
+            throw new BizException(40001, "该款项尚未登记，请先登记付款");
+        }
 
         // 后端二次校验：校验付款计划对应合同的科室权限
-        getAndCheckContract(plan.getContractId());
+        ContractMainEntity contract = getAndCheckContract(plan.getContractId());
+        // 锁住合同行，串行化同一合同的金额校验
+        contractMainMapper.selectByIdForUpdate(contract.getId());
+
+        // 重校验累计金额：先剔除本笔旧金额，再加上新金额，防止改大金额后合计超过合同总额
+        BigDecimal oldActual = plan.getActualAmount() == null ? BigDecimal.ZERO : plan.getActualAmount();
+        BigDecimal currentSum = contractPaymentPlanMapper.sumActualAmountByContractId(plan.getContractId());
+        if (currentSum.subtract(oldActual).add(req.getActualAmount()).compareTo(contract.getContractAmount()) > 0) {
+            throw new BizException(40001, "累计付款金额超过合同总金额");
+        }
 
         plan.setActualDate(req.getActualDate());
         plan.setActualAmount(req.getActualAmount());
@@ -342,7 +384,10 @@ public class ContractController {
         plan.setRecordedBy(getCurrentUser().getId());
         plan.setRecordedTime(LocalDateTime.now());
 
-        contractPaymentPlanMapper.updateRecord(plan);
+        // 带状态守卫更新：仅当库里仍是已登记状态时才生效
+        if (contractPaymentPlanMapper.updateRecordGuarded(plan, true) == 0) {
+            throw new BizException(40001, "该款项状态已变化，请刷新后重试");
+        }
         return ApiResponse.ok(true);
     }
 
@@ -355,6 +400,8 @@ public class ContractController {
             throw new BizException(40001, "仅执行中或已过期合同可添加付款计划");
         }
 
+        // 锁住合同行，串行化同一合同的计划金额校验
+        contractMainMapper.selectByIdForUpdate(contract.getId());
         // 校验计划金额合计不能大于合同总金额
         BigDecimal currentPlanSum = contractPaymentPlanMapper.sumPlanAmountByContractId(contractId);
         if (currentPlanSum.add(req.getPlanAmount()).compareTo(contract.getContractAmount()) > 0) {
@@ -388,8 +435,12 @@ public class ContractController {
         if (entity == null) throw new BizException(40001, "合同不存在");
 
         CurrentUser cu = getCurrentUser();
-        if (cu.getDeptId() != null && entity.getDeptId() != null && !cu.getDeptId().equals(entity.getDeptId())) {
-            throw new BizException(40300, "无权操作其他科室的合同");
+        // fail-closed：除管理员外，双方科室都必须存在且一致才放行。
+        // 旧逻辑在任一方科室为 null 时直接放行，等于把无科室账号变成跨科室万能钥匙（安全审计 H-2）
+        if (cu.getRole() != Role.ADMIN) {
+            if (cu.getDeptId() == null || entity.getDeptId() == null || !cu.getDeptId().equals(entity.getDeptId())) {
+                throw new BizException(40300, "无权操作该合同");
+            }
         }
 
         return entity;

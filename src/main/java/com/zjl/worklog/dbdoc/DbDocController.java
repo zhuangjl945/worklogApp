@@ -1,6 +1,7 @@
 package com.zjl.worklog.dbdoc;
 
 import com.zjl.worklog.common.api.ApiResponse;
+import com.zjl.worklog.common.api.PageParams;
 import com.zjl.worklog.common.api.PageResponse;
 import com.zjl.worklog.common.exception.BizException;
 import com.zjl.worklog.dbdoc.dto.BatchDetailView;
@@ -9,6 +10,9 @@ import com.zjl.worklog.dbdoc.dto.ImportResult;
 import com.zjl.worklog.dbdoc.dto.ParseResult;
 import com.zjl.worklog.dbdoc.entity.DbDocEntity;
 import com.zjl.worklog.dbdoc.mapper.DbDocMapper;
+import com.zjl.worklog.security.Permission;
+import com.zjl.worklog.security.RequireRole;
+import com.zjl.worklog.security.Role;
 import com.zjl.worklog.security.UserContext;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -56,6 +60,7 @@ public class DbDocController {
      * 带了系统/库信息就走 v2 的增量合并；什么都没带才退回「只存批次、不归类」的老行为，
      * 这样旧脚本、旧页面不至于一下子坏掉。
      */
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.DBDOC_MANAGE)
     @PostMapping("/save")
     public ApiResponse<Object> save(@Valid @RequestBody SaveRequest req) {
         boolean hasTarget = req.getSystemId() != null || req.getDatabaseId() != null
@@ -96,12 +101,9 @@ public class DbDocController {
             @RequestParam(required = false) Long systemId,
             @RequestParam(required = false) Long databaseId
     ) {
-        if (page < 1) {
-            page = 1;
-        }
-        if (size < 1) {
-            size = 10;
-        }
+        // 分页收口（审计 M-5）：夹边界后再算 offset，杜绝 int 溢出成负数
+        page = (int) PageParams.page(page);
+        size = (int) PageParams.size(size);
         int total = dbDocMapper.countByCondition(keyword, systemId, databaseId);
         int offset = (page - 1) * size;
         List<DbDocEntity> records = total == 0
@@ -125,6 +127,7 @@ public class DbDocController {
     }
 
     /** 删除批次：只删这次的记录，已并入目录的表结构不受影响 */
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.DBDOC_MANAGE)
     @DeleteMapping("/{id}")
     public ApiResponse<Boolean> delete(@PathVariable Long id) {
         if (dbDocMapper.selectById(id) == null) {

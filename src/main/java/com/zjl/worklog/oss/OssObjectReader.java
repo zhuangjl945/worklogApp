@@ -31,6 +31,10 @@ public class OssObjectReader {
     @Value("${aliyun.oss.access-key-secret:}")
     private String accessKeySecret;
 
+    /** 代理读取单文件上限（默认 15MB）：图片场景足够，防止超大对象把堆内存打爆 */
+    @Value("${aliyun.oss.max-image-bytes:15728640}")
+    private long maxImageBytes;
+
     /** 读出对象字节；调用方必须先完成权限校验 */
     public byte[] read(String key) {
         if (!StringUtils.hasText(key)) {
@@ -45,7 +49,19 @@ public class OssObjectReader {
         OSS ossClient = new OSSClientBuilder().build(clientEndpoint, accessKeyId, accessKeySecret);
         try (OSSObject object = ossClient.getObject(bucket, key);
              InputStream in = object.getObjectContent()) {
-            return in.readAllBytes();
+            // 分块读取并累计校验上限，超限立刻中断，不做无上限的 readAllBytes
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            long total = 0;
+            int n;
+            while ((n = in.read(chunk)) != -1) {
+                total += n;
+                if (total > maxImageBytes) {
+                    throw new BizException(40001, "文件超过大小上限，无法在线查看");
+                }
+                buf.write(chunk, 0, n);
+            }
+            return buf.toByteArray();
         } catch (BizException ex) {
             throw ex;
         } catch (Exception ex) {

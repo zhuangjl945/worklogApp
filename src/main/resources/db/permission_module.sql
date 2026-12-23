@@ -30,6 +30,8 @@ SELECT * FROM (
   UNION ALL SELECT 'permission','board.scopeAll',     'ADMIN',     '看板/全部科室范围','能跨科室查看全部任务', 7
   UNION ALL SELECT 'permission','report.deptCross',   'ADMIN',     '报表/跨科室筛选', '报表里能自由选择科室', 8
   UNION ALL SELECT 'permission','record.editDeptOthers','DEPT_ADMIN','编辑本科室他人记录','在看板上推进本科室同事的任务状态（删除仍只允许本人）', 9
+  UNION ALL SELECT 'permission','supplier.manage',    'DEPT_ADMIN','供应商台账维护',  '新建/修改/删除/启停供应商及其联系人', 11
+  UNION ALL SELECT 'permission','dbDoc.manage',       'DEPT_ADMIN','数据库文档维护',  '导入/保存/删除数据库文档，维护业务系统与数据库资产', 12
 ) AS seed
 WHERE NOT EXISTS (
   SELECT 1 FROM `sys_config` s WHERE s.config_group = 'permission' AND s.config_key = seed.b
