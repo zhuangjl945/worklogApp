@@ -12,11 +12,9 @@ import { compressImage } from '../../utils/imageCompress'
 import { saveTicket } from '../../utils/ticketVault'
 import {
   normalizePhone,
-  normalizeQueryCode,
+  prepareTicketDescription,
   randomQueryCode,
   resolveFormRules,
-  stepBlockReason,
-  stepIndexForField,
   submitBlockReason
 } from '../../utils/ticketFormGuard'
 import './mobile.css'
@@ -35,14 +33,10 @@ const formToken = ref('')
 const meta = ref(null)
 
 const form = reactive({
-  title: '',
   content: '',
   location: '',
   contactName: '',
   contactPhone: '',
-  // 查询密码由报修人自己设（6 位数字），不是系统下发的长令牌：
-  // 单号已经是可预测的短流水，能挡住遍历的只有这一项，所以它必填、也不允许全同或连号
-  queryCode: '',
   categoryId: null,
   urgency: 3,  // 默认选普通级别，服务端 meta 返回的 urgencies 列表决定实际可选范围
   imageKeys: [],
@@ -60,83 +54,19 @@ const rules = computed(() => resolveFormRules(meta.value?.formRules))
 const maxImages = computed(() => meta.value?.maxImages ?? rules.value.maxImages)
 // 服务端已把「渠道勾选 OR 全局参数」合并进 needPhone，这里再兜一层，防旧后端不下发参数
 const needPhone = computed(() => !!meta.value?.needPhone || rules.value.contactPhoneRequired)
-const titleMin = computed(() => (rules.value.titleRequired ? rules.value.titleMinLen : 0))
-const contentMin = computed(() => (rules.value.contentRequired ? rules.value.contentMinLen : 0))
-const categoryRequired = computed(() => rules.value.categoryRequired)
+const description = computed(() => prepareTicketDescription(form.content, rules.value))
 const minImages = computed(() => rules.value.minImages)
-
-// 问题类型：标签一行一个太吃高度，超过 4 个就折成一行选择器，点开才铺全。
-// 4 个以内直接摊开，省一次点击，也省得为「一眼看得全」的东西再折叠。
 const categoryOptions = computed(() => meta.value?.categories || [])
-const collapsibleCategory = computed(() => categoryOptions.value.length > 4)
-const categoryOpen = ref(false)
-const categoryName = computed(
-  () => categoryOptions.value.find((o) => o.id === form.categoryId)?.name || ''
-)
-
-function pickCategory(id) {
-  form.categoryId = id
-  // 折叠态下选完即收，让「选类型」这件事在视觉上只有两下
-  if (collapsibleCategory.value) categoryOpen.value = false
-  keepDraft()
-}
-
-const STEPS = [
-  { key: 'problem', label: '发生了什么' },
-  { key: 'route', label: '去哪处理' },
-  { key: 'contact', label: '怎么联系你' }
-]
-const LAST_STEP = STEPS.length - 1
-const step = ref(0)
-
+const categoryRequired = computed(() => rules.value.categoryRequired && categoryOptions.value.length > 0)
+const showOptional = ref(false)
+const extraGroups = computed(() => {
+  const required = needPhone.value || rules.value.contactNameRequired ||
+    rules.value.locationRequired || categoryRequired.value
+  return required ? [true, false] : [false]
+})
+const camera = ref(null)
+const album = ref(null)
 const result = ref(null)
-
-function formPayload() {
-  return {
-    title: form.title,
-    content: form.content,
-    contactPhone: form.contactPhone,
-    contactName: form.contactName,
-    location: form.location,
-    queryCode: form.queryCode,
-    categoryId: form.categoryId,
-    categoryOptions: meta.value?.categories || [],
-    imageCount: form.imageKeys.length,
-    needPhone: needPhone.value,
-    uploading: filePickBusy.value || shots.value.some((s) => s.uploading),
-    rules: rules.value
-  }
-}
-
-async function goStep(next) {
-  step.value = next
-  window.scrollTo(0, 0)
-  await nextTick()
-}
-
-async function onNext() {
-  const payload = formPayload()
-  // 照片在第 0 步：后面两步的字段过滤会跳过 shots，上传未完成时不能翻页
-  if (payload.uploading) {
-    errorMsg.value = '照片还在上传，请稍候'
-    await focusField('shots')
-    return
-  }
-  const blocked = stepBlockReason(step.value, payload)
-  if (blocked) {
-    errorMsg.value = blocked.msg
-    await focusField(blocked.field)
-    return
-  }
-  errorMsg.value = ''
-  if (step.value < LAST_STEP) await goStep(step.value + 1)
-}
-
-async function onPrev() {
-  if (step.value <= 0) return
-  errorMsg.value = ''
-  await goStep(step.value - 1)
-}
 
 onMounted(async () => {
   document.documentElement.classList.add('m-ticket-page')
@@ -155,6 +85,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   document.documentElement.classList.remove('m-ticket-page')
+  clearShots()
 })
 
 function restoreDraft() {
@@ -162,38 +93,46 @@ function restoreDraft() {
     const raw = sessionStorage.getItem(DRAFT_KEY)
     if (!raw) return
     const d = JSON.parse(raw)
-    // 只回灌文本，图片不恢复（objectURL 已失效，重传更可靠）
-    ;['title', 'content', 'location', 'contactName', 'contactPhone', 'queryCode'].forEach((k) => {
-      if (typeof d[k] === 'string') form[k] = d[k]
-    })
-    if (d.categoryId) form.categoryId = d.categoryId
+    // 兼容旧版只填过标题的草稿，不回填查询密码和已失效的照片预览。
+    if (!d.content && typeof d.title === 'string') d.content = d.title
+    for (const key of ['content', 'location', 'contactName', 'contactPhone']) {
+      if (typeof d[key] === 'string') form[key] = d[key]
+    }
+    if (categoryOptions.value.some(c => c.id === d.categoryId)) form.categoryId = d.categoryId
     if (d.urgency) form.urgency = d.urgency
+    showOptional.value = !!(
+      (form.contactName && !rules.value.contactNameRequired) || (form.contactPhone && !needPhone.value) ||
+      (form.location && !rules.value.locationRequired) || (form.categoryId && !categoryRequired.value) ||
+      form.urgency !== 3
+    )
   } catch {
     /* 草稿坏了不影响填表 */
   }
 }
 
 function keepDraft() {
+  errorMsg.value = ''
   try {
+    const { content, location, contactName, contactPhone, categoryId, urgency } = form
     sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
-      title: form.title,
-      content: form.content,
-      location: form.location,
-      contactName: form.contactName,
-      contactPhone: form.contactPhone,
-      queryCode: form.queryCode,
-      categoryId: form.categoryId,
-      urgency: form.urgency
+      content, location, contactName, contactPhone, categoryId, urgency
     }))
   } catch {
-    /* ignore */
+    /* 隐私模式下仍可继续填写 */
   }
+}
+
+function clearShots() {
+  shots.value.forEach((s) => s.preview && URL.revokeObjectURL(s.preview))
+  shots.value = []
+  form.imageKeys = []
 }
 
 async function onPickFiles(event) {
   const files = Array.from(event.target?.files || [])
   event.target.value = ''            // 允许连续选同一张文件
-  if (!files.length) return
+  if (!files.length || filePickBusy.value || submitting.value) return
+  errorMsg.value = ''
   filePickBusy.value = true
   try {
     for (const file of files) {
@@ -201,15 +140,17 @@ async function onPickFiles(event) {
         errorMsg.value = `最多 ${maxImages.value} 张图片`
         break
       }
-      const item = { key: null, preview: '', uploading: true, name: file.name }
+      const item = reactive({ key: null, preview: '', uploading: true })
       shots.value.push(item)
       try {
         const compressed = await compressImage(file)
+        if (!shots.value.includes(item)) break
         item.preview = URL.createObjectURL(compressed)
         item.key = await uploadTicketImage(formToken.value, compressed)
         form.imageKeys.push(item.key)
       } catch (e) {
         errorMsg.value = e?.message || '图片上传失败'
+        if (item.preview) URL.revokeObjectURL(item.preview)
         const idx = shots.value.indexOf(item)
         if (idx >= 0) shots.value.splice(idx, 1)
       } finally {
@@ -223,7 +164,7 @@ async function onPickFiles(event) {
 
 function removeShot(index) {
   const item = shots.value[index]
-  if (!item) return
+  if (!item || item.uploading || submitting.value) return
   if (item.preview) URL.revokeObjectURL(item.preview)
   if (item.key) {
     const at = form.imageKeys.indexOf(item.key)
@@ -238,38 +179,36 @@ function onPhoneInput() {
   keepDraft()
 }
 
-/** 查询密码只留数字并截到 6 位：多敲的字符当场消失，别等提交时才弹错误 */
-function onCodeInput() {
-  form.queryCode = normalizeQueryCode(form.queryCode)
-  keepDraft()
-}
-
-function rollCode() {
-  form.queryCode = randomQueryCode()
-  keepDraft()
-}
-
-async function focusField(id) {
-  if (!id) return
-  const page = stepIndexForField(id)
-  if (step.value !== page) await goStep(page)
-  // 类型折起来时先展开再定位，否则报错文案指着一条看不见的选项
-  if (id === 'f-category' && collapsibleCategory.value) categoryOpen.value = true
+async function showError(msg, field) {
+  errorMsg.value = msg
+  if (field === 'f-phone' && !needPhone.value) showOptional.value = true
   await nextTick()
-  const el = document.getElementById(id)
-  if (!el) return
-  el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  if (typeof el.focus === 'function') {
-    try { el.focus({ preventScroll: true }) } catch { el.focus() }
-  }
+  const el = document.getElementById(field)
+  el?.scrollIntoView({ block: 'center' })
+  el?.focus({ preventScroll: true })
 }
 
 async function onSubmit() {
-  if (submitting.value) return
-  const blocked = submitBlockReason(formPayload())
+  if (submitting.value || filePickBusy.value) return
+  const { title, content, minLength } = description.value
+  if (!content || content.length < minLength) {
+    await showError(content ? `问题描述至少 ${minLength} 个字` : '请填写问题描述', 'f-content')
+    return
+  }
+  const queryCode = randomQueryCode()
+  const blocked = submitBlockReason({
+    ...form, title, content, queryCode,
+    categoryOptions: categoryOptions.value,
+    imageCount: form.imageKeys.length,
+    needPhone: needPhone.value,
+    rules: rules.value
+  })
   if (blocked) {
-    errorMsg.value = blocked.msg
-    await focusField(blocked.field)
+    if (blocked.field === 'f-title') {
+      await showError('请在描述开头补充问题详情', 'f-content')
+    } else {
+      await showError(blocked.msg, blocked.field)
+    }
     return
   }
   errorMsg.value = ''
@@ -279,12 +218,12 @@ async function onSubmit() {
     const phone = normalizePhone(form.contactPhone)
     const resp = await submitTicket({
       formToken: formToken.value,
-      title: form.title.trim(),
-      content: form.content.trim(),
+      title,
+      content,
       location: form.location.trim() || undefined,
       contactName: form.contactName.trim() || undefined,
       contactPhone: phone || undefined,
-      queryCode: form.queryCode,
+      queryCode,
       categoryId: form.categoryId || undefined,
       urgency: form.urgency,
       imageKeys: form.imageKeys,
@@ -292,11 +231,12 @@ async function onSubmit() {
     })
     // 后端同时下发 queryCode 与历史名 accessToken（值相同）：取前者，后者只用于旧缓存页面
     const { ticketNo, saved } = resp.data
-    const code = resp.data.queryCode || resp.data.accessToken
-    if (saved !== false) saveTicket(ticketNo, code, form.title.trim())
+    const code = resp.data.queryCode || resp.data.accessToken || queryCode
+    if (saved !== false) saveTicket(ticketNo, code, title || content.slice(0, 60))
     try {
       sessionStorage.removeItem(DRAFT_KEY)
     } catch { /* ignore */ }
+    clearShots()
     result.value = { ticketNo, queryCode: code }
     window.scrollTo(0, 0)
   } catch (e) {
@@ -350,39 +290,24 @@ async function again() {
     bootError.value = e?.message || '重新获取登记凭证失败，请刷新页面'
   }
   result.value = null
-  step.value = 0
   errorMsg.value = ''
-  categoryOpen.value = false
-  form.title = ''
+  showOptional.value = false
   form.content = ''
   form.location = ''
   form.contactName = ''
   form.contactPhone = ''
-  form.queryCode = ''
   form.categoryId = null
   form.urgency = 3
   form.website = ''
-  form.imageKeys = []
-  filePickBusy.value = false
-  shots.value.forEach((s) => s.preview && URL.revokeObjectURL(s.preview))
-  shots.value = []
 }
 </script>
 
 <template>
-  <div class="m-shell">
-    <header class="m-topbar" :class="{ 'm-topbar--wizard': !booting && !bootError && !result }">
+  <div class="m-shell" :class="{ 'has-error': errorMsg }">
+    <header class="m-topbar">
       <h1>问题登记</h1>
       <span class="m-sub">{{ meta?.bizDeptName || meta?.channelName || '' }}</span>
       <RouterLink class="m-link" to="/m/query">查进度</RouterLink>
-      <nav v-if="!booting && !bootError && !result" class="m-steps" aria-label="登记进度">
-        <span v-for="(s, i) in STEPS" :key="s.key"
-              class="m-steps-seg"
-              :class="{ on: i === step, done: i < step }"
-              :aria-current="i === step ? 'step' : undefined">
-          {{ s.label }}
-        </span>
-      </nav>
     </header>
 
     <main class="m-body">
@@ -403,8 +328,7 @@ async function again() {
           <span class="m-status s-done">提交成功</span>
           <p class="m-ticket-no">{{ result.ticketNo }}</p>
           <div class="m-note">
-            下面这 6 位是你自己设的查询密码，本机已经自动记住；换手机或清过浏览器数据后要重新输入它，
-            所以请记牢。忘了也能找受理科室按单号代查。
+            已自动生成查询密码，请保存单号和密码。换设备或关闭标签页后，凭这两项查询进度。
           </div>
           <div class="m-secret">
             查询密码 <b>{{ result.queryCode }}</b>
@@ -423,152 +347,114 @@ async function again() {
       </template>
 
       <template v-else>
-        <div v-if="errorMsg" class="m-error">{{ errorMsg }}</div>
-
-        <!-- 第 1 步：发生了什么 -->
-        <div v-if="step === 0" class="m-card">
-          <span class="m-section-title">{{ STEPS[0].label }}</span>
-          <div class="m-field">
-            <label class="m-label" for="f-title">问题标题
-              <span v-if="rules.titleRequired" class="m-req">必填</span>
-              <span v-else class="m-opt">选填</span>
-            </label>
-            <input id="f-title" class="m-input" v-model="form.title" maxlength="200"
-                   placeholder="一句话说明，例如「3 楼打印机卡纸」" @input="keepDraft">
-            <div class="m-counter">
-              {{ form.title.trim().length }}/200<small v-if="titleMin > 1">（至少 {{ titleMin }} 字）</small>
-            </div>
-          </div>
-
-          <div class="m-field">
-            <label class="m-label" for="f-content">问题描述
-              <span v-if="rules.contentRequired" class="m-req">必填</span>
-              <span v-else class="m-opt">选填</span>
-            </label>
-            <textarea id="f-content" class="m-textarea" v-model="form.content" maxlength="5000"
-                      :placeholder="rules.contentRequired
-                        ? '什么时间开始、做了什么操作、屏幕上提示什么、影响几个人使用'
-                        : '简单说清楚问题即可'"
-                      @input="keepDraft"></textarea>
-            <div class="m-counter">
-              {{ form.content.trim().length }}/5000<small v-if="contentMin > 1">（至少 {{ contentMin }} 字）</small>
-            </div>
-          </div>
-
-          <!--
-            现场照片紧跟着问题描述：拍的就是上面刚说的那件事。
-            原来它单独一张卡排在表单末尾，经常填到那儿才想起来要配图。
-          -->
-          <div id="shots" class="m-field">
-            <span class="m-label">现场照片 <span class="m-count">{{ shots.length }}/{{ maxImages }}</span>
-              <span v-if="minImages > 0" class="m-req">至少 {{ minImages }} 张</span>
-              <span v-else class="m-opt">选填</span>
-            </span>
-            <div class="m-shots">
-              <div v-for="(s, i) in shots" :key="i" class="m-shot">
-                <img v-if="s.preview" :src="s.preview" alt="现场照片">
-                <div v-if="s.uploading" class="m-shot-state">上传中</div>
-                <button class="m-shot-del" type="button" aria-label="删除这张照片" @click="removeShot(i)">×</button>
-              </div>
-              <label v-if="shots.length < maxImages" class="m-shot-add">
-                <span>＋</span>
-                加照片
-                <input type="file" accept="image/*" capture="environment" multiple hidden @change="onPickFiles">
+        <fieldset class="registration" :disabled="submitting">
+          <div class="m-card">
+            <div class="m-field">
+              <label class="m-label" for="f-content">
+                <span id="description-label">问题描述</span>
+                <span class="m-count">
+                  <template v-if="description.minLength > 1 && description.content.length < description.minLength">
+                    至少 {{ description.minLength }} 字
+                  </template>
+                  <template v-else>{{ form.content.length }}/5000</template>
+                </span>
               </label>
+              <div class="description-box">
+                <textarea id="f-content" v-model="form.content" class="m-textarea" maxlength="5000"
+                          required rows="4" aria-labelledby="description-label" aria-describedby="dictation-tip"
+                          placeholder="比如，三楼会议室的空调从早上开始不制冷。"
+                          @input="keepDraft"></textarea>
+                <label id="dictation-tip" for="f-content" class="dictation-tip">
+                  <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="9" y="2" width="6" height="13" rx="3"/>
+                    <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/>
+                  </svg>
+                  语音输入请点键盘上的麦克风
+                </label>
+              </div>
             </div>
-            <div class="m-hint">照片会自动压缩，只支持 jpg/png/gif/webp，单张 5MB 以内。</div>
+
+            <div id="shots" class="m-field" tabindex="-1">
+              <div class="m-label">
+                现场照片
+                <span v-if="minImages > 0" class="m-req">至少 {{ minImages }} 张</span>
+                <span v-else class="m-opt">选填</span>
+                <span class="m-count">{{ shots.length }}/{{ maxImages }}</span>
+              </div>
+              <div v-if="shots.length" class="m-shots">
+                <div v-for="(s, i) in shots" :key="i" class="m-shot">
+                  <img v-if="s.preview" :src="s.preview" :alt="`现场照片 ${i + 1}`">
+                  <div v-if="s.uploading" class="m-shot-state">上传中…</div>
+                  <button v-else class="m-shot-del" type="button" :aria-label="`删除照片 ${i + 1}`"
+                          @click="removeShot(i)">×</button>
+                </div>
+              </div>
+              <div v-if="shots.length < maxImages" class="photo-actions">
+                <input ref="camera" type="file" accept="image/*" capture="environment" hidden @change="onPickFiles">
+                <input ref="album" type="file" accept="image/*" multiple hidden @change="onPickFiles">
+                <button type="button" :disabled="filePickBusy" @click="camera.click()">
+                  <svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z"/>
+                    <circle cx="12" cy="13" r="4"/>
+                  </svg>
+                  拍照
+                </button>
+                <button type="button" :disabled="filePickBusy" @click="album.click()">
+                  <svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="3"/>
+                    <circle cx="9" cy="9" r="2"/>
+                    <path d="m3 17 5-4 3 2 5-6 5 6"/>
+                  </svg>
+                  从相册选
+                </button>
+              </div>
+            </div>
           </div>
 
-        </div>
-
-        <!-- 第 2 步：去哪处理 -->
-        <div v-if="step === 1" class="m-card">
-          <span class="m-section-title">{{ STEPS[1].label }}</span>
-          <div class="m-field">
-            <span class="m-label">紧急程度</span>
-            <div class="m-seg">
-              <button v-for="u in (meta?.urgencies || [])" :key="u.code" type="button"
-                      :class="{ on: form.urgency === u.code }"
-                      @click="form.urgency = u.code; keepDraft()">
-                {{ u.name }}<small>{{ formatSlaHint(u.slaMinutes) }}</small>
-              </button>
-            </div>
-          </div>
-
-          <div v-if="meta?.categories?.length" id="f-category" class="m-field">
-            <span class="m-label">问题类型
-              <span v-if="categoryRequired" class="m-req">必填</span>
-              <span v-else class="m-opt">选填</span>
-            </span>
-            <!-- 收起只占一行 48px；选中后这一行本身就是结果，不展开也能核对 -->
-            <button v-if="collapsibleCategory" class="m-pick" type="button"
-                    :class="{ filled: !!form.categoryId }"
-                    :aria-expanded="categoryOpen ? 'true' : 'false'"
-                    aria-controls="f-category-list"
-                    @click="categoryOpen = !categoryOpen">
-              <span class="m-pick-val">{{ categoryName || '点这里选一类' }}</span>
-              <span class="m-pick-meta">{{ categoryName ? '换一类' : '共 ' + categoryOptions.length + ' 类' }}</span>
-              <span class="m-pick-arrow" aria-hidden="true"></span>
+          <!-- 渠道要求的字段始终可见，其余信息由用户自行展开。 -->
+          <section v-for="required in extraGroups" :key="String(required)" class="m-card extra-card">
+            <div v-if="required" class="m-label">还需填写 <span class="m-req">必填</span></div>
+            <button v-else type="button" class="extra-toggle" :aria-expanded="showOptional"
+                    aria-controls="optional-fields" @click="showOptional = !showOptional">
+              补充信息 <span class="m-opt">选填</span>
+              <span class="extra-action">{{ showOptional ? '收起' : '展开' }}</span>
             </button>
-
-            <div v-show="!collapsibleCategory || categoryOpen" id="f-category-list" class="m-chips"
-                 :class="{ 'm-chips--pick': collapsibleCategory }">
-              <!-- 参数要求必选类型时收起「不指定」：留着一个必然被服务端拒掉的选项没有意义 -->
-              <button v-if="!categoryRequired" type="button" :class="{ on: !form.categoryId }"
-                      @click="pickCategory(null)">不指定</button>
-              <button v-for="c in categoryOptions" :key="c.id" type="button"
-                      :class="{ on: form.categoryId === c.id }" @click="pickCategory(c.id)">{{ c.name }}</button>
+            <div v-show="required || showOptional" :id="required ? 'required-fields' : 'optional-fields'" class="extras">
+              <div v-if="categoryOptions.length && required === categoryRequired" class="m-field">
+                <label class="m-label" for="f-category">问题类型</label>
+                <select id="f-category" v-model="form.categoryId" class="m-input" :required="required" @change="keepDraft">
+                  <option :value="null" :disabled="required">{{ required ? '请选择问题类型' : '不指定' }}</option>
+                  <option v-for="c in categoryOptions" :key="c.id" :value="c.id">{{ c.name }}</option>
+                </select>
+              </div>
+              <div v-if="required === rules.locationRequired" class="m-field">
+                <label class="m-label" for="f-loc">发生地点</label>
+                <input id="f-loc" v-model="form.location" class="m-input" maxlength="200" :required="required"
+                       placeholder="具体地点、设备名称" @input="keepDraft">
+              </div>
+              <div v-if="required === rules.contactNameRequired" class="m-field">
+                <label class="m-label" for="f-name">姓名或工号</label>
+                <input id="f-name" v-model="form.contactName" class="m-input" maxlength="50" :required="required"
+                       placeholder="方便同事上门时确认" @input="keepDraft">
+              </div>
+              <div v-if="required === needPhone" class="m-field">
+                <label class="m-label" for="f-phone">联系电话</label>
+                <input id="f-phone" v-model="form.contactPhone" class="m-input" maxlength="20" inputmode="tel"
+                       :required="required" placeholder="手机、短号或内线" @input="onPhoneInput">
+              </div>
+              <div v-if="!required && meta?.urgencies?.length" class="m-field">
+                <span class="m-label">紧急程度</span>
+                <div class="m-seg">
+                  <button v-for="u in meta.urgencies" :key="u.code" type="button"
+                          :aria-pressed="form.urgency === u.code" :class="{ on: form.urgency === u.code }"
+                          @click="form.urgency = u.code; keepDraft()">
+                    {{ u.name }}<small>{{ formatSlaHint(u.slaMinutes) }}</small>
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-
-          <div class="m-field">
-            <label class="m-label" for="f-loc">发生地点
-              <span v-if="rules.locationRequired" class="m-req">必填</span>
-              <span v-else class="m-opt">选填</span>
-            </label>
-            <input id="f-loc" class="m-input" v-model="form.location" maxlength="200"
-                   placeholder="具体地点、设备名称" @input="keepDraft">
-            <div v-if="meta?.bizDeptName" class="m-hint">本入口归属：{{ meta.bizDeptName }}，无需再选科室</div>
-          </div>
-        </div>
-
-        <!-- 第 3 步：怎么联系你 -->
-        <div v-if="step === 2" class="m-card">
-          <span class="m-section-title">{{ STEPS[2].label }}</span>
-          <div class="m-field">
-            <label class="m-label" for="f-name">你的姓名或工号
-              <span v-if="rules.contactNameRequired" class="m-req">必填</span>
-              <span v-else class="m-opt">选填</span>
-            </label>
-            <input id="f-name" class="m-input" v-model="form.contactName" maxlength="50"
-                   placeholder="方便同事上门时确认找你" @input="keepDraft">
-          </div>
-          <div class="m-field">
-            <label class="m-label" for="f-phone">联系电话 <span v-if="needPhone" class="m-req">必填</span></label>
-            <input id="f-phone" class="m-input" v-model="form.contactPhone" maxlength="20" inputmode="tel"
-                   :placeholder="needPhone ? '手机、短号或内线均可' : '选填，手机/短号/内线'" @input="onPhoneInput">
-          </div>
-        </div>
-
-        <!--
-          查询凭证放最后一页：单号是 ST100001 这种可预测的短流水，任何人抄到号就能凑出相邻的号，
-          所以「别人读不到我这条」完全靠下面这 6 位数字。它必填、每单不同，也不做成后台可关的参数。
-        -->
-        <div v-if="step === 2" class="m-card">
-          <span class="m-section-title">查询密码 <span class="m-req">必填</span></span>
-          <div class="m-field">
-            <label class="m-label" for="f-code">自己设一个 6 位数字</label>
-            <div class="m-code-row">
-              <input id="f-code" class="m-input m-code-input" v-model="form.queryCode" maxlength="6"
-                     inputmode="numeric" autocomplete="off" placeholder="6 位数字" @input="onCodeInput">
-              <button class="m-btn ghost m-code-dice" type="button" @click="rollCode">帮我生成</button>
-            </div>
-            <div class="m-hint">
-              之后凭「单号 + 这个密码」查进度；只有你自己知道密码，别人才读不到你报的内容。
-              别照抄提示里的样例，也别用 111111、123456 这类一眼猜中的号。
-            </div>
-          </div>
-        </div>
+          </section>
+        </fieldset>
 
         <!-- 蜜罐：对读屏软件和键盘都隐藏，只有按表单规律自动填字段的脚本会填它 -->
         <div class="m-field hp-fax" aria-hidden="true">
@@ -582,90 +468,161 @@ async function again() {
     </main>
 
     <footer v-if="!booting && !bootError && !result" class="m-bar">
-      <div class="m-inline-actions">
-        <button v-if="step > 0" class="m-btn ghost" type="button" @click="onPrev">上一步</button>
-        <button v-if="step < LAST_STEP" class="m-btn" type="button" @click="onNext">下一步</button>
-        <button v-else class="m-btn" type="button" :disabled="submitting" @click="onSubmit">
-          {{ submitting ? '提交中…' : '提交登记' }}
+      <div class="submit-area">
+        <div v-if="errorMsg" class="submit-error" role="alert">{{ errorMsg }}</div>
+        <button class="m-btn" type="button" :disabled="submitting || filePickBusy" @click="onSubmit">
+          {{ submitting ? '提交中…' : filePickBusy ? '照片上传中…' : '提交问题' }}
         </button>
       </div>
     </footer>
   </div>
 </template>
 
-<style>
-/* 三联工单联：虚线撕口 + 三段色条，已填用完成色、当前用强调色，和卡片左边框同一套语言 */
-.m-topbar--wizard {
-  flex-wrap: wrap;
-  row-gap: 0;
-}
-.m-steps {
-  flex: 1 1 100%;
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 8px;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--line);
-}
-.m-steps-seg {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  line-height: 1.25;
-  color: var(--ink-muted);
-  font-weight: 500;
-}
-.m-steps-seg::after {
-  content: "";
-  height: 3px;
-  border-radius: 1px;
-  background: var(--line);
-}
-.m-steps-seg.on {
-  color: var(--ink);
-  font-weight: 700;
-}
-.m-steps-seg.on::after {
-  background: var(--accent);
-}
-.m-steps-seg.done {
-  color: var(--ok);
-  font-weight: 600;
-}
-.m-steps-seg.done::after {
-  background: var(--ok);
+<style scoped>
+.m-shell.has-error {
+  padding-bottom: calc(128px + env(safe-area-inset-bottom));
 }
 
-/* 查询密码：数字居中并拉开字距，方便看清自己设的是哪 6 位；生成按钮跟在同一行 */
-.m-code-row {
-  display: flex;
-  /* stretch：按钮高度跟着输入框走，不用手对 min-height，两边永远齐平 */
-  align-items: stretch;
-  gap: 8px;
-}
-.m-code-input {
-  /* 输入框吃掉剩余宽度，6 位数字仍然居中；不再给按钮留出「整行宽」的位置 */
-  flex: 1 1 auto;
+.registration {
   min-width: 0;
-  text-align: center;
-  letter-spacing: 0.35em;
-  font-variant-numeric: tabular-nums;
+  border: 0;
+  padding: 0;
+  margin: 0;
 }
-.m-code-dice {
-  /* .m-btn 自带 width:100%，在 flex 行里会被算成整行宽，直接把卡片顶穿 */
-  flex: 0 0 auto;
-  width: auto;
-  min-height: 48px;
-  padding: 0 14px;
-  line-height: 1.2;
+
+.registration .m-label {
+  font-size: 16px;
+}
+
+.registration .m-count {
+  margin-left: auto;
+}
+
+.registration .m-count,
+.registration .m-opt,
+.registration .m-textarea::placeholder,
+.registration .m-input::placeholder {
+  color: var(--ink-soft);
+}
+
+.registration svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.description-box {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.description-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.description-box .m-textarea {
+  display: block;
+  border: none;
+  box-shadow: none;
+  resize: none;
+  padding: 12px;
+}
+
+.dictation-tip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 10px;
+  color: var(--accent-deep);
+  background: var(--accent-soft);
   font-size: 13px;
-  white-space: nowrap;
+  cursor: text;
+}
+
+.photo-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.m-shots {
+  margin-bottom: 10px;
+}
+
+.photo-actions button,
+.extra-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 15px;
+  color: var(--ink);
+  border: 0;
+  background: transparent;
+  min-height: 48px;
+  cursor: pointer;
+}
+
+.photo-actions button {
+  justify-content: center;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+}
+
+.photo-actions button:active {
+  background: var(--bg);
+}
+
+.extra-card {
+  padding-block: 12px;
+}
+
+.extra-card > .m-label {
+  margin-bottom: 0;
+}
+
+.extra-toggle {
+  width: 100%;
+  font-weight: 600;
+  margin: -8px 0;
+  padding: 0;
+}
+
+.extra-action {
+  margin-left: auto;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--accent-deep);
+}
+
+.extras {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-light);
+}
+
+.extras .m-label {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.submit-area {
+  max-width: 620px;
+  margin: 0 auto;
+}
+
+.submit-error {
+  margin-bottom: 8px;
+  color: var(--accent-deep);
+  font-size: 14px;
+  text-align: center;
 }
 
 /* 蜜罐：裁切隐藏，禁止接收点击，避免盖住底部提交按钮 */
