@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   fetchFormToken,
+  fetchTicketDetail,
   fetchMeta,
   submitTicket,
   tryDeleteTicketImage,
@@ -232,13 +233,23 @@ async function onSubmit() {
     // 后端同时下发 queryCode 与历史名 accessToken（值相同）：取前者，后者只用于旧缓存页面
     const { ticketNo, saved } = resp.data
     const code = resp.data.queryCode || resp.data.accessToken || queryCode
-    if (saved !== false) saveTicket(ticketNo, code, title || content.slice(0, 60))
     try {
       sessionStorage.removeItem(DRAFT_KEY)
     } catch { /* ignore */ }
     clearShots()
-    result.value = { ticketNo, queryCode: code }
+    result.value = { ticketNo, queryCode: code, checking: saved !== false, temporary: false }
     window.scrollTo(0, 0)
+    if (saved !== false) {
+      // HttpOnly 凭证无法从脚本读取，用一次无密码访问确认浏览器已保存它。
+      // 校验失败也不重提工单，只在当前标签页留一份临时凭证。
+      fetchTicketDetail(ticketNo).catch(() => {
+        if (result.value?.ticketNo !== ticketNo) return
+        saveTicket(ticketNo, code, title || content.slice(0, 60))
+        result.value.temporary = true
+      }).finally(() => {
+        if (result.value?.ticketNo === ticketNo) result.value.checking = false
+      })
+    }
   } catch (e) {
     const msg = e?.message || '提交失败'
     // 令牌 30 分钟过期（用户去接了个电话回来再提交）：自动换一张再试一次
@@ -327,18 +338,24 @@ async function again() {
         <div class="m-card m-card--status-done">
           <span class="m-status s-done">提交成功</span>
           <p class="m-ticket-no">{{ result.ticketNo }}</p>
-          <div class="m-note">
-            已自动生成查询密码，请保存单号和密码。换设备或关闭标签页后，凭这两项查询进度。
+          <div v-if="result.checking" class="m-note" role="status">正在确认此浏览器能否免密查看…</div>
+          <div v-else-if="result.temporary" class="m-error" role="alert">
+            工单已提交，暂未确认免密授权。请允许此网站使用 Cookie，并保存下方凭证，无需重复登记。
           </div>
-          <div class="m-secret">
-            查询密码 <b>{{ result.queryCode }}</b>
+          <div v-else class="m-note">
+            在此浏览器打开“我的工单”即可查看进度。如需换设备或清除浏览器数据，请现在保存找回凭证。
           </div>
-          <div class="m-inline-actions" style="margin-top: 16px">
+          <details :open="result.temporary">
+            <summary>查看找回凭证</summary>
+            <div class="m-secret">查询密码 <b>{{ result.queryCode }}</b></div>
             <button class="m-btn ghost" type="button" @click="copy(result.ticketNo + '\n' + result.queryCode)">
-              复制全部
+              复制单号和查询密码
             </button>
+          </details>
+          <div class="m-inline-actions" style="margin-top: 16px">
+            <RouterLink class="m-btn" style="text-align:center;text-decoration:none" to="/m/query">我的工单</RouterLink>
             <RouterLink class="m-btn ghost" style="text-align:center;text-decoration:none"
-                       :to="`/m/ticket/${result.ticketNo}?auth=${encodeURIComponent(result.queryCode)}`">
+                       :to="`/m/ticket/${result.ticketNo}`">
               查看进度
             </RouterLink>
           </div>
@@ -362,7 +379,7 @@ async function again() {
               <div class="description-box">
                 <textarea id="f-content" v-model="form.content" class="m-textarea" maxlength="5000"
                           required rows="4" aria-labelledby="description-label" aria-describedby="dictation-tip"
-                          placeholder="比如，三楼会议室的空调从早上开始不制冷。"
+                          placeholder="问题描述……"
                           @input="keepDraft"></textarea>
                 <label id="dictation-tip" for="f-content" class="dictation-tip">
                   <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">

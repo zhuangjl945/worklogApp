@@ -111,6 +111,46 @@
         LIMIT 1
     </select>
 
+    <select id="hasDeviceGrant" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM ticket_device_grant
+                      WHERE device_hash = #{hash} AND expires_at > CURRENT_TIMESTAMP)
+    </select>
+
+    <insert id="bindDevice">
+        INSERT INTO ticket_device_grant (device_hash, ticket_id, expires_at)
+        SELECT #{hash}, id, DATE_ADD(CURRENT_TIMESTAMP, INTERVAL #{days} DAY)
+        FROM service_ticket WHERE ticket_no = #{ticketNo} AND deleted = 0
+        ON DUPLICATE KEY UPDATE expires_at = DATE_ADD(CURRENT_TIMESTAMP, INTERVAL #{days} DAY)
+    </insert>
+
+    <select id="listDeviceTickets" resultType="com.zjl.worklog.ticket.dto.TicketDeviceItem">
+        SELECT t.ticket_no AS ticketNo, t.title, t.status,
+               LEFT(l.remark, 120) AS progress, COALESCE(l.create_time, t.create_time) AS updated
+        FROM ticket_device_grant g
+        JOIN service_ticket t ON t.id = g.ticket_id AND t.deleted = 0
+        LEFT JOIN service_ticket_log l ON l.id = (
+            SELECT MAX(v.id) FROM service_ticket_log v
+            WHERE v.ticket_id = t.id AND v.visible_to_reporter = 1
+        )
+        WHERE g.device_hash = #{hash} AND g.expires_at > CURRENT_TIMESTAMP
+        ORDER BY updated DESC, t.id DESC
+    </select>
+
+    <select id="selectDeviceTicket" resultMap="ServiceTicketMap">
+        SELECT <include refid="BaseColumns"/>
+        FROM service_ticket t
+        WHERE t.ticket_no = #{ticketNo} AND t.deleted = 0
+          AND EXISTS (SELECT 1 FROM ticket_device_grant g
+                      WHERE g.ticket_id = t.id AND g.device_hash = #{hash}
+                        AND g.expires_at > CURRENT_TIMESTAMP)
+    </select>
+
+    <delete id="forgetDeviceTicket">
+        DELETE g FROM ticket_device_grant g
+        JOIN service_ticket t ON t.id = g.ticket_id
+        WHERE g.device_hash = #{hash} AND t.ticket_no = #{ticketNo}
+    </delete>
+
     <select id="count" resultType="long">
         SELECT COUNT(1)
         FROM service_ticket

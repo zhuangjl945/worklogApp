@@ -1,8 +1,9 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   fetchTicketDetail,
+  removeDeviceTicket,
   loadTicketImage,
   reporterConfirm,
   reporterRate,
@@ -17,6 +18,7 @@ import { forgetTicket, getAccessToken, saveTicket } from '../../utils/ticketVaul
 import './mobile.css'
 
 const route = useRoute()
+const router = useRouter()
 const ticketNo = String(route.params.ticketNo || '').toUpperCase()
 
 const loading = ref(true)
@@ -82,13 +84,9 @@ function parseServerTime(text) {
 }
 
 onMounted(async () => {
-  // 查询密码优先取链接里带的（提交成功页跳转过来），否则取本机存过的
+  // 兼容旧链接和未迁移的会话。没有旧凭证时自动使用浏览器授权。
   accessToken.value = String(route.query.auth || '') || getAccessToken(ticketNo)
-  if (!accessToken.value) {
-    errorMsg.value = '缺少查询密码，请回到「查询进度」用单号重新查询'
-    loading.value = false
-    return
-  }
+  if (route.query.auth) await router.replace({ name: 'm-ticket', params: { ticketNo } })
   await refresh()
 })
 
@@ -229,9 +227,18 @@ function onRate(star) {
   run(() => reporterRate(ticketNo, accessToken.value, { rating: star }), '评价已提交')
 }
 
-function forget() {
-  forgetTicket(ticketNo)
-  notice.value = '已从本机记录中移除，工单本身仍在科室系统里'
+async function forget() {
+  if (busy.value || !window.confirm('移除后此浏览器将无法直接查看该工单，恢复时需使用找回凭证。确定移除？')) return
+  busy.value = true
+  try {
+    await removeDeviceTicket(ticketNo)
+    forgetTicket(ticketNo)
+    await router.replace('/m/query')
+  } catch (e) {
+    errorMsg.value = e?.message || '移除失败，请重试'
+  } finally {
+    busy.value = false
+  }
 }
 </script>
 
@@ -239,7 +246,7 @@ function forget() {
   <div class="m-shell">
     <header class="m-topbar">
       <h1>工单详情</h1>
-      <RouterLink class="m-link" to="/m/query">查询其他</RouterLink>
+      <RouterLink class="m-link" to="/m/query">我的工单</RouterLink>
     </header>
 
     <main class="m-body">
@@ -337,7 +344,7 @@ function forget() {
           </div>
         </div>
 
-        <button class="m-btn ghost" style="margin-top: 12px" type="button" @click="forget">从本机记录中移除</button>
+        <button class="m-btn ghost" style="margin-top: 12px" type="button" :disabled="busy" @click="forget">从本浏览器移除</button>
       </template>
 
       <!-- 空状态 -->
@@ -345,7 +352,7 @@ function forget() {
         <div class="m-center-ic">🔒</div>
         <div>{{ errorMsg || '没有找到这条登记' }}</div>
         <RouterLink class="m-btn ghost" style="margin-top:20px;text-align:center;text-decoration:none;display:inline-block;width:auto;padding:12px 24px" to="/m/query">
-          返回查询
+          返回我的工单
         </RouterLink>
       </div>
     </main>

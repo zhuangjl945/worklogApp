@@ -8,7 +8,10 @@ import com.zjl.worklog.ticket.dto.TicketMetaView;
 import com.zjl.worklog.ticket.dto.TicketPublicView;
 import com.zjl.worklog.ticket.entity.ServiceTicketEntity;
 import com.zjl.worklog.ticket.entity.TicketChannelEntity;
+import com.zjl.worklog.ticket.dto.TicketDeviceItem;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.transaction.annotation.Transactional;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -27,9 +30,7 @@ import java.util.Map;
  * <p>安全前提是「这里没有任何登录态」：
  * 1) 不读 UserContext；2) 渠道只由 form token 决定；3) 每个动作都有独立限流；
  * 4) 返回给报修人的视图一律走脱敏的 TicketPublicView。
- * 5) 单号是可预测的短流水（ST100001 起），所以「凭单号能读到什么」完全取决于查询密码：
- *    每单一套自设密码 + 查错次数锁定（见 TicketService#requireVisitorAccess）是这里的底线，
- *    任何时候都不要把它改成「不填密码」或「全员统一密码」。
+ * 5) 单号可预测，必须校验该工单对应的浏览器授权或原查询密码，不能仅凭单号访问。
  */
 @Validated
 @RestController
@@ -40,6 +41,7 @@ public class PublicTicketController {
     private final TicketFormTokenService formTokenService;
     private final TicketRateLimiter rateLimiter;
     private final TicketService ticketService;
+    private final TicketDeviceAccess devices;
     private final OssPolicyService ossPolicyService;
     private final com.zjl.worklog.oss.OssObjectReader ossObjectReader;
     private final com.zjl.worklog.oss.OssDeleteService ossDeleteService;
@@ -48,6 +50,7 @@ public class PublicTicketController {
                                   TicketFormTokenService formTokenService,
                                   TicketRateLimiter rateLimiter,
                                   TicketService ticketService,
+                                  TicketDeviceAccess devices,
                                   OssPolicyService ossPolicyService,
                                   com.zjl.worklog.oss.OssObjectReader ossObjectReader,
                                   com.zjl.worklog.oss.OssDeleteService ossDeleteService) {
@@ -55,6 +58,7 @@ public class PublicTicketController {
         this.formTokenService = formTokenService;
         this.rateLimiter = rateLimiter;
         this.ticketService = ticketService;
+        this.devices = devices;
         this.ossPolicyService = ossPolicyService;
         this.ossObjectReader = ossObjectReader;
         this.ossDeleteService = ossDeleteService;
@@ -120,10 +124,14 @@ public class PublicTicketController {
     }
 
     /** 提交问题。"" 与 "/" 都要认：旧前端 axios.post('/') 会带尾斜杠，Boot 3 默认不匹配。 */
+    @Transactional(rollbackFor = Exception.class)
     @PostMapping({"", "/"})
     public ApiResponse<Map<String, Object>> submit(@Valid @RequestBody PublicSubmitRequest req,
-                                                   HttpServletRequest request) {
+                                                   HttpServletRequest request, HttpServletResponse response) {
         TicketService.SubmitResult result = ticketService.submit(req, clientIp(request), request.getHeader("User-Agent"));
+        if (!result.isFake() && TicketDeviceAccess.MODE.equals(request.getHeader("X-Ticket-Auth"))) {
+            devices.bind(result.getTicketNo(), request, response);
+        }
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("ticketNo", result.getTicketNo());
@@ -135,12 +143,44 @@ public class PublicTicketController {
         return ApiResponse.ok(data);
     }
 
-    /** 凭单号 + 查询密码查进度 */
+    @GetMapping("/mine")
+    public ApiResponse<List<TicketDeviceItem>> mine(HttpServletRequest request, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "private, no-store");
+        return ApiResponse.ok(devices.list(request));
+    }
+
+    /** 旧会话迁移和换机恢复只能用原查询密码授权，不能用设备模式代替密码。 */
+    @PostMapping("/{ticketNo}/remember")
+    public ApiResponse<Boolean> remember(@PathVariable String ticketNo,
+                                         @RequestHeader("X-Ticket-Auth") String auth,
+                                         HttpServletRequest request, HttpServletResponse response) {
+        if (TicketDeviceAccess.MODE.equals(auth)) {
+            throw new BizException(40301, "请使用原工单的查询凭证");
+        }
+        ServiceTicketEntity ticket = ticketService.requireVisitorAccess(ticketNo, auth, clientIp(request));
+        devices.bind(ticket.getTicketNo(), request, response);
+        return ApiResponse.ok(true);
+    }
+
+    @PostMapping("/{ticketNo}/forget")
+    public ApiResponse<Boolean> forget(@PathVariable String ticketNo, HttpServletRequest request) {
+        devices.forget(ticketNo, request);
+        return ApiResponse.ok(true);
+    }
+
+    private ServiceTicketEntity requireTicket(String ticketNo, String auth, HttpServletRequest request) {
+        if (TicketDeviceAccess.MODE.equals(auth)) {
+            return devices.require(ticketNo, request);
+        }
+        return ticketService.requireVisitorAccess(ticketNo, auth, clientIp(request));
+    }
+
+    /** 设备授权或旧版单号及密码查进度。 */
     @GetMapping("/{ticketNo}")
     public ApiResponse<TicketPublicView> detail(@PathVariable String ticketNo,
                                                 @RequestHeader(value = "X-Ticket-Auth", required = false) String auth,
                                                 HttpServletRequest request) {
-        ServiceTicketEntity ticket = ticketService.requireVisitorAccess(ticketNo, auth, clientIp(request));
+        ServiceTicketEntity ticket = requireTicket(ticketNo, auth, request);
         return ApiResponse.ok(ticketService.publicDetail(ticket));
     }
 
@@ -150,7 +190,7 @@ public class PublicTicketController {
                                       @RequestHeader(value = "X-Ticket-Auth", required = false) String auth,
                                       @Valid @RequestBody ReporterReplyRequest req,
                                       HttpServletRequest request) {
-        ServiceTicketEntity ticket = ticketService.requireVisitorAccess(ticketNo, auth, clientIp(request));
+        ServiceTicketEntity ticket = requireTicket(ticketNo, auth, request);
         ticketService.reporterReply(ticket, req.getRemark(), req.getImageKeys());
         return ApiResponse.ok(true);
     }
@@ -160,7 +200,7 @@ public class PublicTicketController {
     public ApiResponse<Boolean> confirm(@PathVariable String ticketNo,
                                        @RequestHeader(value = "X-Ticket-Auth", required = false) String auth,
                                        HttpServletRequest request) {
-        ServiceTicketEntity ticket = ticketService.requireVisitorAccess(ticketNo, auth, clientIp(request));
+        ServiceTicketEntity ticket = requireTicket(ticketNo, auth, request);
         ticketService.reporterConfirm(ticket);
         return ApiResponse.ok(true);
     }
@@ -171,7 +211,7 @@ public class PublicTicketController {
                                        @RequestHeader(value = "X-Ticket-Auth", required = false) String auth,
                                        @Valid @RequestBody ReporterReopenRequest req,
                                        HttpServletRequest request) {
-        ServiceTicketEntity ticket = ticketService.requireVisitorAccess(ticketNo, auth, clientIp(request));
+        ServiceTicketEntity ticket = requireTicket(ticketNo, auth, request);
         ticketService.reporterReopen(ticket, req.getReason());
         return ApiResponse.ok(true);
     }
@@ -182,7 +222,7 @@ public class PublicTicketController {
                                      @RequestHeader(value = "X-Ticket-Auth", required = false) String auth,
                                      @Valid @RequestBody ReporterRateRequest req,
                                      HttpServletRequest request) {
-        ServiceTicketEntity ticket = ticketService.requireVisitorAccess(ticketNo, auth, clientIp(request));
+        ServiceTicketEntity ticket = requireTicket(ticketNo, auth, request);
         ticketService.reporterRate(ticket, req.getRating(), req.getComment());
         return ApiResponse.ok(true);
     }
@@ -196,7 +236,7 @@ public class PublicTicketController {
                                        @RequestParam String key,
                                        @RequestHeader(value = "X-Ticket-Auth", required = false) String auth,
                                        HttpServletRequest request) {
-        ServiceTicketEntity ticket = ticketService.requireVisitorAccess(ticketNo, auth, clientIp(request));
+        ServiceTicketEntity ticket = requireTicket(ticketNo, auth, request);
         if (ticketService.findImage(ticket, key) == null) {
             throw new BizException(40303, "图片不属于该工单");
         }
@@ -207,7 +247,7 @@ public class PublicTicketController {
                 : MediaType.IMAGE_JPEG;
         return ResponseEntity.ok()
                 .contentType(type)
-                .header("Cache-Control", "private, max-age=300")
+                .header("Cache-Control", "private, no-store")
                 .body(data);
     }
 

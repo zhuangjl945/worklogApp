@@ -46,7 +46,20 @@ export async function submitTicket(payload) {
 }
 
 function authHeader(accessToken) {
-  return { 'X-Ticket-Auth': accessToken || '' }
+  // 设备模式仍须后端校验 HttpOnly Cookie 与该单的绑定关系。
+  return { 'X-Ticket-Auth': accessToken || 'device' }
+}
+
+export function fetchMyTickets() {
+  return publicHttp.get('/mine', { headers: authHeader() })
+}
+
+export function rememberTicket(ticketNo, code) {
+  return publicHttp.post(`/${encodeURIComponent(ticketNo)}/remember`, null, { headers: authHeader(code) })
+}
+
+export function removeDeviceTicket(ticketNo) {
+  return publicHttp.post(`/${encodeURIComponent(ticketNo)}/forget`, null, { headers: authHeader() })
 }
 
 /** 凭单号 + 查询密码查进度；请求头名沿用 X-Ticket-Auth，值就是那 6 位查询密码 */
