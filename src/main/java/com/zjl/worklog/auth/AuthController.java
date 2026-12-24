@@ -2,6 +2,7 @@ package com.zjl.worklog.auth;
 
 import com.zjl.worklog.audit.AuditService;
 import com.zjl.worklog.auth.dto.CaptchaResponse;
+import com.zjl.worklog.auth.dto.ChangePasswordRequest;
 import com.zjl.worklog.auth.dto.LoginRequest;
 import com.zjl.worklog.auth.dto.LoginResponse;
 import com.zjl.worklog.common.api.ApiResponse;
@@ -123,21 +124,61 @@ public class AuthController {
                 Role.of(user.getRole()) != effective));
     }
 
+    @PostMapping("/password")
+    public ApiResponse<Boolean> changePassword(@Valid @RequestBody ChangePasswordRequest req,
+                                               HttpServletRequest request) {
+        CurrentUser current = UserContext.get();
+        if (current == null) {
+            throw new BizException(401, "未登录或登录已过期");
+        }
+        if (!req.getNewPassword().equals(req.getConfirmPassword())) {
+            throw new BizException(400, "两次输入的新密码不一致");
+        }
+        UserEntity user = userMapper.selectById(current.getId());
+        if (user == null || !passwordService.matchesAndUpgrade(user, req.getCurrentPassword())) {
+            throw new BizException(400, "原密码错误");
+        }
+        if (req.getCurrentPassword().equals(req.getNewPassword())) {
+            throw new BizException(400, "新密码不能与原密码相同");
+        }
+        String token = bearerToken(request);
+        if (token == null) {
+            throw new BizException(401, "未登录或登录已过期");
+        }
+        // 先吊销旧令牌，成功后才写入新密码，避免吊销失败时出现密码已改但会话仍有效。
+        tokenRevocationService.revoke(token, tokenService.parseClaims(token));
+        userMapper.updatePassword(user.getId(), passwordService.encode(req.getNewPassword()));
+        return ApiResponse.ok(true);
+    }
+
     @PostMapping("/logout")
     public ApiResponse<Boolean> logout(HttpServletRequest request) {
         // 服务端吊销（审计 M-1）：前端清掉本地 token 还不够，旧 token 必须在服务端也失效
-        String auth = request.getHeader("Authorization");
-        if (auth != null && auth.startsWith("Bearer ")) {
-            String token = auth.substring(7).trim();
-            if (!token.isEmpty()) {
-                try {
-                    tokenRevocationService.revoke(token, tokenService.parseClaims(token));
-                } catch (Exception ignored) {
-                    // token 已过期或非法时无需吊销，登出照样成功
-                }
+        String token = bearerToken(request);
+        if (token != null) {
+            try {
+                revokeToken(token);
+            } catch (Exception ignored) {
+                // token 已过期或非法时无需吊销，登出照样成功
             }
         }
         return ApiResponse.ok(true);
+    }
+
+    private void revokeToken(String token) {
+        tokenRevocationService.revoke(token, tokenService.parseClaims(token));
+    }
+
+    private static String bearerToken(HttpServletRequest request) {
+        if (request == null) {
+            return null;
+        }
+        String auth = request.getHeader("Authorization");
+        if (auth == null || !auth.startsWith("Bearer ")) {
+            return null;
+        }
+        String token = auth.substring(7).trim();
+        return token.isEmpty() ? null : token;
     }
 
     /**

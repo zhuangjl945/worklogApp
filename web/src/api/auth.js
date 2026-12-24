@@ -11,3 +11,7 @@ export async function login(username, password, captchaId, captchaCode) {
 export async function me() {
   return await http.get('/auth/me')
 }
+
+export async function changePassword(payload) {
+  return await http.post('/auth/password', payload)
+}

@@ -1,11 +1,12 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter, RouterView } from 'vue-router'
-import { HomeFilled, Document, OfficeBuilding, UserFilled, Tickets, Postcard, CollectionTag, FolderOpened, Bell, Setting, DataBoard, Notebook, PieChart, EditPen, Fold, Expand, Close, Microphone, Mute, Key, Avatar, View as ViewIcon, Lock, Files, Connection, DocumentCopy, Calendar, Collection } from '@element-plus/icons-vue'
+import { HomeFilled, Document, OfficeBuilding, UserFilled, Tickets, Postcard, CollectionTag, FolderOpened, Bell, Setting, DataBoard, Notebook, PieChart, EditPen, Fold, Expand, Close, Microphone, Mute, Key, Avatar, View as ViewIcon, Lock, Files, Connection, DocumentCopy, Calendar } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { can, clearProfile, ensurePermissions, ensureProfile, roleLabel } from '../utils/auth'
 import { workRecordTransferAccept, workRecordTransferPending, workRecordTransferReject } from '../api/work'
 import { ticketPendingCount } from '../api/ticket'
+import { changePassword } from '../api/auth'
 import {
   announceText,
   bindSpeechKeepAlive,
@@ -60,6 +61,41 @@ function toggleSider() {
 }
 
 const displayName = computed(() => user.value?.realName || user.value?.username || '用户')
+const passwordDialogVisible = ref(false)
+const passwordSubmitting = ref(false)
+const passwordForm = ref({ currentPassword: '', newPassword: '', confirmPassword: '' })
+
+function openPasswordDialog() {
+  passwordForm.value = { currentPassword: '', newPassword: '', confirmPassword: '' }
+  passwordDialogVisible.value = true
+}
+
+async function submitPasswordChange() {
+  const form = passwordForm.value
+  if (!form.currentPassword || !form.newPassword || !form.confirmPassword) {
+    ElMessage.warning('请完整填写密码')
+    return
+  }
+  if (form.newPassword !== form.confirmPassword) {
+    ElMessage.warning('两次输入的新密码不一致')
+    return
+  }
+  if (!/^(?=.*[A-Za-z])(?=.*\d)\S{8,64}$/.test(form.newPassword)) {
+    ElMessage.warning('密码须为8~64位且同时包含字母和数字，不能含空格')
+    return
+  }
+  passwordSubmitting.value = true
+  try {
+    await changePassword(form)
+    passwordDialogVisible.value = false
+    ElMessage.success('密码已修改，请重新登录')
+    logout()
+  } catch (e) {
+    ElMessage.error(e?.message || '修改密码失败')
+  } finally {
+    passwordSubmitting.value = false
+  }
+}
 
 // 菜单项映射，用于获取标签名称
 const menuLabelMap = {}
@@ -70,7 +106,6 @@ const menuSections = [
     key: 'daily',
     label: '日常',
     icon: Calendar,
-    description: '任务、看板与问题受理',
     items: [
       { path: '/home', label: '首页', icon: HomeFilled },
       { path: '/board', label: '看板', icon: ViewIcon },
@@ -80,50 +115,43 @@ const menuSections = [
     ]
   },
   {
-    key: 'resources',
-    label: '资料',
-    icon: Collection,
-    description: '文档、合同与统计资料',
+    key: 'database-ops',
+    label: '数据库运维',
+    description: '数据库文档、SQL 与凭据管理',
+    icon: DataBoard,
     items: [
-      {
-        label: '数据库文档',
-        icon: DataBoard,
-        children: [
-          { path: '/db-doc/catalog', label: '表结构目录', icon: Files },
-          { path: '/db-doc/parse', label: 'SQL 分析', icon: EditPen },
-          { path: '/db-doc/systems', label: '系统与库用户', icon: Connection },
-          // SQL 分析详情归到分析记录，避免详情页在二级导航里失去高亮
-          { path: '/db-doc/list', label: '分析记录', icon: Document, activePrefixes: ['/db-doc/detail/'] }
-        ]
-      },
+      { path: '/db-doc/catalog', label: '表结构目录', icon: Files },
+      { path: '/db-doc/parse', label: 'SQL 分析', icon: EditPen, roles: ['DEPT_ADMIN'], permission: 'dbDoc.manage' },
+      { path: '/db-doc/systems', label: '系统与库用户', icon: Connection, roles: ['DEPT_ADMIN'], permission: 'dbDoc.manage' },
+      // SQL 分析详情归到分析记录，避免详情页在二级导航里失去高亮
+      { path: '/db-doc/list', label: '分析记录', icon: Document, activePrefixes: ['/db-doc/detail/'] },
       { path: '/sql-snippets', label: '常用 SQL', icon: DocumentCopy },
-      {
-        label: '合同管理',
-        icon: Notebook,
-        children: [
-          {
-            path: '/contract/list',
-            label: '合同列表',
-            icon: Document,
-            activePrefixes: ['/contract/edit', '/contract/detail/', '/contract/payment/']
-          },
-          {
-            path: '/supplier/list',
-            label: '供应商管理',
-            icon: OfficeBuilding,
-            activePrefixes: ['/supplier/edit']
-          }
-        ]
-      },
-      { path: '/credential', label: '凭据保管库', icon: Lock, roles: ['ADMIN'], permission: 'credential.manage' },
-      { path: '/reports/workload-category', label: '报表统计', tabLabel: '工作量分类统计', icon: PieChart }
+      { path: '/credential', label: '凭据保管库', icon: Lock, roles: ['ADMIN'], permission: 'credential.manage' }
+    ]
+  },
+  {
+    key: 'contracts',
+    label: '合同管理',
+    description: '合同与供应商台账',
+    icon: Notebook,
+    items: [
+      { path: '/contract/list', label: '合同列表', icon: Document, activePrefixes: ['/contract/edit', '/contract/detail/', '/contract/payment/'] },
+      { path: '/supplier/list', label: '供应商管理', icon: OfficeBuilding, activePrefixes: ['/supplier/edit'] }
+    ]
+  },
+  {
+    key: 'reports',
+    label: '报表统计',
+    description: '工作量统计',
+    icon: PieChart,
+    items: [
+      { path: '/reports/workload-category', label: '工作量统计', tabLabel: '工作量分类统计', icon: PieChart }
     ]
   },
   {
     key: 'admin',
-    label: '管理',
+    label: '系统管理',
     icon: Setting,
-    description: '组织、权限与系统配置',
     items: [
       {
         label: '系统管理',
@@ -552,9 +580,28 @@ onUnmounted(() => {
           <!-- 角色标签：多人共用一套系统，看不出自己的身份最容易误判「功能坏了」 -->
           <span class="roleTag" :class="'role-' + (user && user.role ? user.role : 'USER')">{{ roleLabel }}</span>
         </div>
+        <el-button class="passwordBtn" text @click="openPasswordDialog">修改密码</el-button>
         <el-button class="logoutBtn" text @click="logout">退出</el-button>
       </div>
     </header>
+
+    <el-dialog v-model="passwordDialogVisible" title="修改密码" width="420px" destroy-on-close>
+      <el-form :model="passwordForm" label-width="100px" @submit.prevent="submitPasswordChange">
+        <el-form-item label="原密码">
+          <el-input v-model="passwordForm.currentPassword" type="password" show-password autocomplete="current-password" />
+        </el-form-item>
+        <el-form-item label="新密码">
+          <el-input v-model="passwordForm.newPassword" type="password" show-password autocomplete="new-password" />
+        </el-form-item>
+        <el-form-item label="确认新密码">
+          <el-input v-model="passwordForm.confirmPassword" type="password" show-password autocomplete="new-password" @keyup.enter="submitPasswordChange" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="passwordDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="passwordSubmitting" @click="submitPasswordChange">确认修改</el-button>
+      </template>
+    </el-dialog>
 
     <div class="body" :class="{ collapsed: isSiderCollapsed }">
       <!-- 窄屏遮罩：点击关闭二级导航抽屉 -->
