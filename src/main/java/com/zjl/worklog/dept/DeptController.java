@@ -4,6 +4,7 @@ import com.zjl.worklog.security.Permission;
 import com.zjl.worklog.security.RequireRole;
 import com.zjl.worklog.security.Role;
 import com.zjl.worklog.common.api.ApiResponse;
+import com.zjl.worklog.common.api.PageParams;
 import com.zjl.worklog.common.api.PageResponse;
 import com.zjl.worklog.common.exception.BizException;
 import com.zjl.worklog.dept.dto.DeptTreeNode;
@@ -40,8 +41,9 @@ public class DeptController {
             @RequestParam(required = false) Long parentId,
             @RequestParam(required = false) Integer status
     ) {
-        if (page < 1) page = 1;
-        if (size < 1) size = 10;
+        // 分页收口（审计 M-5）：page/size 统一夹边界，offset 不会溢出、单页不会拉全表
+        page = PageParams.page(page);
+        size = PageParams.size(size);
         long total = deptMapper.count(deptCode, deptName, parentId, status);
         long offset = (page - 1) * size;
         List<DeptEntity> records = total == 0 ? List.of() : deptMapper.selectPage(offset, size, deptCode, deptName, parentId, status);

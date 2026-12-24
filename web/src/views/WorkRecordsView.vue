@@ -148,7 +148,8 @@ function buildQueryParams() {
     categoryIds: filters.categoryIds.length > 0 ? filters.categoryIds.join(',') : undefined,
     bizDeptId: filters.bizDeptId ?? undefined,
     statusIds: filters.statusIds.length > 0 ? filters.statusIds.join(',') : undefined,
-    title: filters.title?.trim() ? `%${filters.title.trim()}%` : undefined,
+    // 关键字传原文，%...% 由服务端转义后包裹（审计 L-9）
+    title: filters.title?.trim() || undefined,
     overdue: filters.overdue ? true : undefined,
     isImportant: filters.importantOnly ? 1 : undefined
   }

@@ -1,9 +1,13 @@
 package com.zjl.worklog.supplier;
 
 import com.zjl.worklog.common.api.ApiResponse;
+import com.zjl.worklog.common.api.PageParams;
 import com.zjl.worklog.common.api.PageResponse;
 import com.zjl.worklog.common.exception.BizException;
 import com.zjl.worklog.security.CurrentUser;
+import com.zjl.worklog.security.Permission;
+import com.zjl.worklog.security.RequireRole;
+import com.zjl.worklog.security.Role;
 import com.zjl.worklog.security.UserContext;
 import com.zjl.worklog.supplier.entity.SupplierContactEntity;
 import com.zjl.worklog.supplier.entity.SupplierMainEntity;
@@ -35,6 +39,7 @@ public class SupplierController {
         this.supplierContactMapper = supplierContactMapper;
     }
 
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.SUPPLIER_MANAGE)
     @GetMapping("/next-code")
     public ApiResponse<Map<String, String>> nextCode() {
         String max = supplierMainMapper.selectMaxSupplierCode();
@@ -42,6 +47,7 @@ public class SupplierController {
         return ApiResponse.ok(Collections.singletonMap("supplierCode", next));
     }
 
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.SUPPLIER_MANAGE)
     @PostMapping
     public ApiResponse<Map<String, Long>> create(@Valid @RequestBody CreateSupplierRequest req) {
         String supplierCode = req.getSupplierCode();
@@ -77,6 +83,7 @@ public class SupplierController {
         return ApiResponse.ok(Collections.singletonMap("id", entity.getId()));
     }
 
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.SUPPLIER_MANAGE)
     @PutMapping("/{id}")
     public ApiResponse<Boolean> update(@PathVariable Long id, @Valid @RequestBody UpdateSupplierRequest req) {
         SupplierMainEntity existed = supplierMainMapper.selectById(id);
@@ -144,8 +151,9 @@ public class SupplierController {
             @RequestParam(required = false) String supplierName,
             @RequestParam(required = false) Integer deleted
     ) {
-        if (page < 1) page = 1;
-        if (size < 1) size = 10;
+        // 分页收口（审计 M-5）：page/size 统一夹边界，offset 不会溢出、单页不会拉全表
+        page = PageParams.page(page);
+        size = PageParams.size(size);
 
         long total = supplierMainMapper.count(supplierCode, supplierName, deleted);
         long offset = (page - 1) * size;
@@ -154,6 +162,7 @@ public class SupplierController {
         return ApiResponse.ok(PageResponse.of(page, size, total, records));
     }
 
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.SUPPLIER_MANAGE)
     @DeleteMapping("/{id}")
     public ApiResponse<Boolean> delete(@PathVariable Long id) {
         SupplierMainEntity existed = supplierMainMapper.selectById(id);
@@ -170,6 +179,7 @@ public class SupplierController {
         return ApiResponse.ok(true);
     }
 
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.SUPPLIER_MANAGE)
     @PostMapping("/{id}/enable")
     public ApiResponse<Boolean> enable(@PathVariable Long id) {
         SupplierMainEntity existed = supplierMainMapper.selectById(id);
@@ -186,6 +196,7 @@ public class SupplierController {
         return ApiResponse.ok(true);
     }
 
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.SUPPLIER_MANAGE)
     @PostMapping("/{id}/disable")
     public ApiResponse<Boolean> disable(@PathVariable Long id) {
         SupplierMainEntity existed = supplierMainMapper.selectById(id);
@@ -211,6 +222,7 @@ public class SupplierController {
         return ApiResponse.ok(supplierContactMapper.selectBySupplierId(id));
     }
 
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.SUPPLIER_MANAGE)
     @PostMapping("/{id}/contacts")
     public ApiResponse<Map<String, Long>> addContact(@PathVariable Long id, @Valid @RequestBody CreateContactRequest req) {
         SupplierMainEntity existed = supplierMainMapper.selectById(id);
@@ -230,6 +242,7 @@ public class SupplierController {
         return ApiResponse.ok(Collections.singletonMap("id", entity.getId()));
     }
 
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.SUPPLIER_MANAGE)
     @DeleteMapping("/{id}/contacts/{cid}")
     public ApiResponse<Boolean> deleteContact(@PathVariable Long id, @PathVariable Long cid) {
         SupplierMainEntity existed = supplierMainMapper.selectById(id);

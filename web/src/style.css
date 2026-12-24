@@ -39,9 +39,9 @@
   --g-radius-md: 8px;
   --g-radius-lg: 12px;
 
-  --g-sidebar-width: 220px;
+  --g-sidebar-width: 232px;
   --g-sidebar-collapsed-width: 56px;
-  --g-topbar-height: 48px;
+  --g-topbar-height: 64px;
 
   --g-shadow-sm: 0 1px 2px rgba(0,0,0,0.04);
   --g-shadow: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04);

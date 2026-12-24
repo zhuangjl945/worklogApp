@@ -18,7 +18,7 @@ class PublicTicketDeleteGuardTest {
     @DisplayName("公开删图接口存在，且不要求登录")
     void publicDeleteObjectExistsAndIsAnonymous() throws Exception {
         var m = PublicTicketController.class.getMethod(
-                "deleteObject", PublicTicketController.DeleteObjectRequest.class);
+                "deleteObject", PublicTicketController.DeleteObjectRequest.class, jakarta.servlet.http.HttpServletRequest.class);
         PostMapping mapping = m.getAnnotation(PostMapping.class);
         assertNotNull(mapping, "报修人删图必须是公开 POST");
         assertTrue(java.util.Arrays.asList(mapping.value()).contains("/delete-object")

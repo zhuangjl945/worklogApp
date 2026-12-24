@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="com.zjl.worklog.audit.mapper.OpLogMapper">
+
+    <resultMap id="OpLogEntityMap" type="com.zjl.worklog.audit.entity.OpLogEntity">
+        <id column="id" property="id"/>
+        <result column="user_id" property="userId"/>
+        <result column="username" property="username"/>
+        <result column="real_name" property="realName"/>
+        <result column="module" property="module"/>
+        <result column="action" property="action"/>
+        <result column="http_method" property="httpMethod"/>
+        <result column="uri" property="uri"/>
+        <result column="target_id" property="targetId"/>
+        <result column="detail" property="detail"/>
+        <result column="ip" property="ip"/>
+        <result column="user_agent" property="userAgent"/>
+        <result column="success" property="success"/>
+        <result column="error_msg" property="errorMsg"/>
+        <result column="cost_ms" property="costMs"/>
+        <result column="create_time" property="createTime"/>
+    </resultMap>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO sys_op_log (user_id, username, real_name, module, action, http_method, uri,
+                                target_id, detail, ip, user_agent, success, error_msg, cost_ms)
+        VALUES (#{userId}, #{username}, #{realName}, #{module}, #{action}, #{httpMethod}, #{uri},
+                #{targetId}, #{detail}, #{ip}, #{userAgent}, #{success}, #{errorMsg}, #{costMs})
+    </insert>
+
+    <sql id="OpLogWhere">
+        <where>
+            <if test="keyword != null and keyword != ''">
+                AND (username LIKE CONCAT('%', #{keyword}, '%') OR real_name LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+            <if test="module != null and module != ''">AND module = #{module}</if>
+            <if test="success != null">AND success = #{success}</if>
+            <if test="beginTime != null">AND create_time &gt;= #{beginTime}</if>
+            <if test="endTime != null">AND create_time &lt;= #{endTime}</if>
+        </where>
+    </sql>
+
+    <select id="countPage" resultType="long">
+        SELECT COUNT(1)
+        FROM sys_op_log
+        <include refid="OpLogWhere"/>
+    </select>
+
+    <select id="selectPage" resultMap="OpLogEntityMap">
+        SELECT id, user_id, username, real_name, module, action, http_method, uri,
+               target_id, detail, ip, user_agent, success, error_msg, cost_ms, create_time
+        FROM sys_op_log
+        <include refid="OpLogWhere"/>
+        ORDER BY id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <!-- 保留期清理：LIMIT 写死，分批删避免长事务；调用方循环到删不足一批为止 -->
+    <delete id="deleteBefore">
+        DELETE FROM sys_op_log
+        WHERE create_time &lt; #{before}
+        LIMIT 5000
+    </delete>
+</mapper>

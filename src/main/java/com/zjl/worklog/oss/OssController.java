@@ -3,7 +3,9 @@ package com.zjl.worklog.oss;
 import com.aliyun.oss.HttpMethod;
 import com.aliyun.oss.OSS;
 import com.aliyun.oss.OSSClientBuilder;
+import com.aliyun.oss.OSSException;
 import com.aliyun.oss.model.GeneratePresignedUrlRequest;
+import com.aliyun.oss.model.GetObjectRequest;
 import com.aliyun.oss.model.MatchMode;
 import com.aliyun.oss.model.OSSObject;
 import com.aliyun.oss.model.PolicyConditions;
@@ -63,11 +65,17 @@ public class OssController {
     @Value("${aliyun.oss.dir-prefix:}")
     private String dirPrefix;
 
+    /** 流式代理单文件上限（默认 100MB）：超限直接拒绝，避免超大对象拖垮连接与带宽 */
+    @Value("${aliyun.oss.max-proxy-bytes:104857600}")
+    private long maxProxyBytes;
+
     /** 删除走 {@link OssDeleteService}，这里只做登录门槛。 */
     @Autowired
     private SysConfigService sysConfig;
     @Autowired
     private OssDeleteService ossDeleteService;
+    @Autowired
+    private OssAccessService ossAccessService;
 
 
     @GetMapping("/policy")
@@ -76,15 +84,19 @@ public class OssController {
             @RequestParam(required = false) String filename,
             @RequestParam(required = false) String contentType
     ) {
-        requireLogin();
+        CurrentUser cu = requireLogin();
         ensureOssConfigured();
 
+        // 扩展名必须命中白名单：extensionOf 对非法扩展名返回空串，这里直接拒绝
         String ext = extensionOf(filename);
-        String resolvedType = firstNonBlank(contentType, mimeFromExt(ext));
-        if (!StringUtils.hasText(resolvedType)) {
-            resolvedType = "application/octet-stream";
+        if (!StringUtils.hasText(ext) || !ALLOWED_EXT.contains(ext)) {
+            throw new BizException(40001, "仅支持上传 pdf/jpg/jpeg/png/gif/webp/doc/docx 文件");
         }
-        String contentDisposition = "inline";
+        // 类型由服务端按扩展名统一决定，忽略客户端传入的 contentType，
+        // 防止伪造 text/html 等类型上传后在 OSS 域下形成存储型 XSS
+        String resolvedType = mimeFromExt(ext);
+        // 图片内联展示；pdf/office 一律按附件下载，预览走 /preview-url 的服务端嗅探
+        String contentDisposition = resolvedType.startsWith("image/") ? "inline" : "attachment";
 
         String resolvedDir = normalizeDir(dirPrefix) + normalizeDir(dir);
 
@@ -133,6 +145,8 @@ public class OssController {
             resp.put("contentType", resolvedType);
             resp.put("contentDisposition", contentDisposition);
 
+            // 登记上传人：还没保存进业务记录的新文件，只有上传者本人可读/可删
+            ossAccessService.register(key, cu);
             return ApiResponse.ok(resp);
         } finally {
             shutdownQuietly(ossClient);
@@ -141,16 +155,21 @@ public class OssController {
 
     @GetMapping("/preview-url")
     public ApiResponse<Map<String, Object>> previewUrl(@RequestParam String url) {
-        requireLogin();
+        CurrentUser cu = requireLogin();
         ensureOssConfigured();
 
         String key = extractKey(url);
         assertKeyAllowed(key);
+        // 读授权：登录只是门槛，还要命中业务归属或上传登记，防止水平越权读他人附件
+        if (!ossAccessService.canRead(cu, key)) {
+            throw new BizException(40300, "无权访问该文件");
+        }
 
         OSS ossClient = new OSSClientBuilder().build(ossClientEndpoint(), accessKeyId, accessKeySecret);
         try {
-            byte[] data = readObjectBytes(ossClient, key);
-            String contentType = resolveContentType(data, key);
+            // 只取前 16 字节做魔数嗅探，不再把整个对象读进堆内存
+            byte[] head = readObjectHead(ossClient, key);
+            String contentType = resolveContentType(head, key);
             String ext = extensionOf(key);
             String kind = kindOf(contentType, ext);
             boolean previewable = "pdf".equals(kind) || "image".equals(kind);
@@ -183,37 +202,58 @@ public class OssController {
 
     @GetMapping("/file")
     public void file(@RequestParam String url, HttpServletResponse response) {
-        requireLogin();
+        CurrentUser cu = requireLogin();
         ensureOssConfigured();
 
         String key = extractKey(url);
         assertKeyAllowed(key);
+        // 读授权：与 preview-url 同一套归属校验
+        if (!ossAccessService.canRead(cu, key)) {
+            throw new BizException(40300, "无权访问该文件");
+        }
 
         OSS ossClient = new OSSClientBuilder().build(ossClientEndpoint(), accessKeyId, accessKeySecret);
+        OSSObject object = null;
         try {
-            byte[] data = readObjectBytes(ossClient, key);
-            String contentType = resolveContentType(data, key);
-            String ext = extensionOf(key);
-            String kind = kindOf(contentType, ext);
-            boolean previewable = "pdf".equals(kind) || "image".equals(kind);
-            String downloadName = suggestedFilename(key, ext, contentType);
+            object = ossClient.getObject(bucket, key);
+            long contentLength = object.getObjectMetadata().getContentLength();
+            if (contentLength > maxProxyBytes) {
+                throw new BizException(40001, "文件超过在线查看大小上限");
+            }
+            try (InputStream in = object.getObjectContent()) {
+                // 先读 16 字节做魔数嗅探，其余内容流式转发，避免整文件进堆内存
+                byte[] head = in.readNBytes(16);
+                String contentType = resolveContentType(head, key);
+                String ext = extensionOf(key);
+                String kind = kindOf(contentType, ext);
+                boolean previewable = "pdf".equals(kind) || "image".equals(kind);
+                String downloadName = suggestedFilename(key, ext, contentType);
 
-            response.setStatus(200);
-            response.setContentType(contentType);
-            response.setContentLength(data.length);
-            response.setHeader("Content-Disposition",
-                    (previewable ? "inline" : "attachment")
-                            + "; filename=\"" + asciiFilename(downloadName) + "\"");
-            response.setHeader("Cache-Control", "private, max-age=60");
-            response.setHeader("X-Content-Type-Options", "nosniff");
-            response.getOutputStream().write(data);
-            response.getOutputStream().flush();
+                response.setStatus(200);
+                response.setContentType(contentType);
+                response.setContentLengthLong(contentLength);
+                response.setHeader("Content-Disposition",
+                        (previewable ? "inline" : "attachment")
+                                + "; filename=\"" + asciiFilename(downloadName) + "\"");
+                response.setHeader("Cache-Control", "private, max-age=60");
+                response.setHeader("X-Content-Type-Options", "nosniff");
+                var out = response.getOutputStream();
+                out.write(head);
+                in.transferTo(out);
+                out.flush();
+            }
         } catch (BizException e) {
             throw e;
         } catch (Exception e) {
             log.warn("读取预览文件失败 key={}", key, e);
             throw new BizException(500, "读取文件失败");
         } finally {
+            if (object != null) {
+                try {
+                    object.close();
+                } catch (Exception ignored) {
+                }
+            }
             shutdownQuietly(ossClient);
         }
     }
@@ -228,6 +268,8 @@ public class OssController {
     @DeleteMapping("/object")
     public ApiResponse<Boolean> deleteObject(@RequestParam String key) {
         CurrentUser cu = requireLogin();
+        // 登记表有明确上传人时只允许本人（或 ADMIN）删除；历史对象仍由引用检查兜底
+        ossAccessService.assertDeletable(cu, key);
         ossDeleteService.deleteUnreferenced(key, cu.getUsername() + "/" + cu.getId());
         return ApiResponse.ok(true);
     }
@@ -312,17 +354,27 @@ public class OssController {
         throw new BizException(400, "非法文件地址");
     }
 
-    private byte[] readObjectBytes(OSS ossClient, String key) {
+    /**
+     * Range GET 只取对象前 16 字节用于魔数嗅探。
+     * 0 字节对象会让 OSS 返回 InvalidRange，此时返回空数组按「无法嗅探」处理。
+     */
+    private byte[] readObjectHead(OSS ossClient, String key) {
+        GetObjectRequest request = new GetObjectRequest(bucket, key);
+        request.setRange(0, 15);
         OSSObject object = null;
         try {
-            object = ossClient.getObject(bucket, key);
+            object = ossClient.getObject(request);
             try (InputStream in = object.getObjectContent()) {
-                return in.readAllBytes();
+                return in.readNBytes(16);
             }
-        } catch (BizException e) {
-            throw e;
+        } catch (OSSException e) {
+            if ("InvalidRange".equals(e.getErrorCode())) {
+                return new byte[0];
+            }
+            log.warn("读取 OSS 对象头失败 key={} code={}", key, e.getErrorCode());
+            throw new BizException(404, "文件不存在或无法读取");
         } catch (Exception e) {
-            log.warn("读取 OSS 对象失败 key={}", key, e);
+            log.warn("读取 OSS 对象头失败 key={}", key, e);
             throw new BizException(404, "文件不存在或无法读取");
         } finally {
             if (object != null) {

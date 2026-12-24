@@ -31,6 +31,7 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    JwtTokenService tokenService,
+                                                   TokenRevocationService revocationService,
                                                    ObjectMapper objectMapper) throws Exception {
         http
                 .csrf(csrf -> csrf.disable())
@@ -45,10 +46,12 @@ public class SecurityConfig {
                                 "/assets/**",
                                 "/vite.svg",
                                 "/favicon.ico",
-                                "/api/auth/login"
+                                "/api/auth/login",
+                                "/api/auth/captcha"
                         ).permitAll()
-                        // 手机端问题登记：静态页面入口 + 免登录接口
-                                // 免登录接口靠「服务端签发的一次性 form token + 三级限流 + 蜜罐」保护，不靠登录态；
+                        // 登录接口本身不靠登录态。暴力破解由验证码、IP 限速和失败锁定挡住，见 LoginGuard。
+                        // 手机端问题登记：静态页面入口 + 免登录接口
+                                // 免登录接口靠「服务端签发的一次性 form token + 三级限流 + 蜜罐」保护，不靠登录态；
                                 // 二维码里不含任何凭据（原方案的 HMAC 签名已作废，见实施方案附录 B.1）
                         .requestMatchers(
                                 "/m",
@@ -56,9 +59,21 @@ public class SecurityConfig {
                                 "/api/public/**"
                         ).permitAll()
                         .requestMatchers("/api/**").authenticated()
-                        .anyRequest().permitAll()
+                        // SPA 前端路由（history 模式深链）：显式枚举放行，交给 SpaFallbackController 转发 index.html。
+                        // 新增一级前端路由时必须同步补这里，否则深链会被下面的默认拒绝挡成 403。
+                        .requestMatchers(
+                                "/home", "/work-records", "/tickets", "/tickets/**", "/board",
+                                "/supplier/**", "/db-doc/**", "/sql-snippets",
+                                "/contract/**", "/credential",
+                                "/depts", "/users", "/user-roles", "/work-categories",
+                                "/ticket-channels", "/sys-configs", "/permissions", "/audit-logs",
+                                "/reports/**"
+                        ).permitAll()
+                        // 默认拒绝（安全审计 M-2）：未枚举的路径一律 403，
+                        // 不再把 /actuator、/.git 之类的探测请求兜底成 index.html
+                        .anyRequest().denyAll()
                 )
-                .addFilterBefore(new JwtAuthFilter(tokenService), UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new JwtAuthFilter(tokenService, revocationService), UsernamePasswordAuthenticationFilter.class)
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((request, response, authException) -> {
                             try {

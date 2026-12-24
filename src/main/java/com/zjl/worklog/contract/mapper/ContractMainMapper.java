@@ -34,6 +34,9 @@ public interface ContractMainMapper {
 
     ContractMainEntity selectById(@Param("id") Long id);
 
+    /** 行锁查询：金额校验前锁住合同行，把同一合同的并发写串行化（须在事务内调用） */
+    ContractMainEntity selectByIdForUpdate(@Param("id") Long id);
+
     ContractMainEntity selectByContractNo(@Param("contractNo") String contractNo);
 
     void insert(ContractMainEntity entity);

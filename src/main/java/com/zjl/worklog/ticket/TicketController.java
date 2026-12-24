@@ -8,6 +8,10 @@ import com.zjl.worklog.security.UserContext;
 import com.zjl.worklog.security.Permission;
 import com.zjl.worklog.security.RequireRole;
 import com.zjl.worklog.security.Role;
+import com.zjl.worklog.security.DataScope;
+import com.zjl.worklog.security.PermissionService;
+import com.zjl.worklog.security.Permission;
+import com.zjl.worklog.ticket.dto.TicketSatisfactionReport;
 import com.zjl.worklog.ticket.dto.TicketView;
 import com.zjl.worklog.ticket.entity.ServiceTicketEntity;
 import jakarta.validation.Valid;
@@ -52,10 +56,24 @@ public class TicketController {
 
     private final TicketService ticketService;
     private final com.zjl.worklog.oss.OssObjectReader ossObjectReader;
+    private final PermissionService permissions;
 
-    public TicketController(TicketService ticketService, com.zjl.worklog.oss.OssObjectReader ossObjectReader) {
+    public TicketController(TicketService ticketService, com.zjl.worklog.oss.OssObjectReader ossObjectReader, PermissionService permissions) {
         this.ticketService = ticketService;
         this.ossObjectReader = ossObjectReader;
+        this.permissions = permissions;
+    }
+
+    @GetMapping("/stats/satisfaction")
+    public ApiResponse<TicketSatisfactionReport> satisfactionStats(
+            @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime from,
+            @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime to,
+            @RequestParam(required = false) Long deptId) {
+        CurrentUser cu = requireLogin();
+        boolean crossDept = permissions.allows(cu, Permission.REPORT_DEPT_CROSS);
+        Long scope = crossDept ? deptId : cu.getDeptId();
+        if (!crossDept && scope == null) throw new BizException(40002, "当前账号未绑定科室，无法查看满意度统计");
+        return ApiResponse.ok(ticketService.satisfactionReport(scope, from, to));
     }
 
     /** 状态字典：给受理台的状态筛选下拉用，直接来自状态机枚举，保证前端不会出现非法状态 */
@@ -124,7 +142,7 @@ public class TicketController {
     @GetMapping("/{id}")
     public ApiResponse<TicketView> detail(@PathVariable Long id) {
         CurrentUser cu = requireLogin();
-        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         return ApiResponse.ok(ticketService.detail(ticket));
     }
 
@@ -134,7 +152,7 @@ public class TicketController {
     @PostMapping("/{id}/accept")
     public ApiResponse<Map<String, Object>> accept(@PathVariable Long id) {
         CurrentUser cu = requireLogin();
-        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         Long recordId = ticketService.accept(ticket, cu);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("workRecordId", recordId);
@@ -146,7 +164,7 @@ public class TicketController {
     @PostMapping("/{id}/assign")
     public ApiResponse<Boolean> assign(@PathVariable Long id, @Valid @RequestBody AssignRequest req) {
         CurrentUser cu = requireLogin();
-        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         ticketService.assign(ticket, req.getToUserId(), req.getRemark(), cu);
         return ApiResponse.ok(true);
     }
@@ -157,7 +175,7 @@ public class TicketController {
     @PostMapping("/{id}/reply")
     public ApiResponse<Boolean> reply(@PathVariable Long id, @Valid @RequestBody ReplyRequest req) {
         CurrentUser cu = requireLogin();
-        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         ticketService.reply(ticket, req.getRemark(), req.getImageKeys(),
                 req.getVisibleToReporter() == null || req.getVisibleToReporter(), cu);
         return ApiResponse.ok(true);
@@ -168,7 +186,7 @@ public class TicketController {
     @PostMapping("/{id}/done")
     public ApiResponse<Boolean> done(@PathVariable Long id, @Valid @RequestBody RemarkRequest req) {
         CurrentUser cu = requireLogin();
-        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         ticketService.done(ticket, req.getRemark(), cu);
         return ApiResponse.ok(true);
     }
@@ -178,7 +196,7 @@ public class TicketController {
     @PostMapping("/{id}/reject")
     public ApiResponse<Boolean> reject(@PathVariable Long id, @Valid @RequestBody RejectRequest req) {
         CurrentUser cu = requireLogin();
-        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         ticketService.reject(ticket, req.getReason(), cu);
         return ApiResponse.ok(true);
     }
@@ -188,7 +206,7 @@ public class TicketController {
     @PostMapping("/{id}/close")
     public ApiResponse<Boolean> close(@PathVariable Long id) {
         CurrentUser cu = requireLogin();
-        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         ticketService.close(ticket, cu);
         return ApiResponse.ok(true);
     }
@@ -199,7 +217,7 @@ public class TicketController {
     @PostMapping("/{id}/to-record")
     public ApiResponse<Map<String, Object>> toRecord(@PathVariable Long id) {
         CurrentUser cu = requireLogin();
-        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         Long recordId = ticketService.toRecord(ticket, cu);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("workRecordId", recordId);
@@ -216,7 +234,7 @@ public class TicketController {
     public org.springframework.http.ResponseEntity<byte[]> image(@PathVariable Long id,
                                                                 @RequestParam String key) {
         CurrentUser cu = requireLogin();
-        com.zjl.worklog.ticket.entity.ServiceTicketEntity ticket = ticketService.requireInDept(id, cu.getDeptId());
+        com.zjl.worklog.ticket.entity.ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
         if (ticketService.findImage(ticket, key) == null) {
             throw new BizException(40303, "图片不属于该工单");
         }

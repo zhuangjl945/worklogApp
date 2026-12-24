@@ -12,8 +12,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
  * 后端并没有对应的接口，需要统一转发到 index.html 交给前端路由处理。
  * 这里的正则 [^\.]* 表示「路径段里不含点号」，因此不会劫持 /assets/xxx.js 等静态资源请求。
  *
- * <p>注意：新增一级前端路径（例如手机端 /m/**）时无需改这里，但要确认
- * SecurityConfig 的放行列表覆盖到它，否则兜底会被 401 拦截。
+ * <p>注意：新增一级前端路径（例如手机端 /m/**）时无需改这里，但必须同步把它补进
+ * SecurityConfig 的 SPA 放行列表：默认拒绝策略下，未枚举的路径会先被 403 拦下，走不到兜底。
  */
 @Controller
 public class SpaFallbackController {

@@ -3,6 +3,9 @@
 
 server:
   port: 8080
+  # 默认只监听回环地址，由 Nginx 统一对外（防伪造 X-Forwarded-For 绕过限流）。
+  # 本机直连开发或内网直连部署时设 SERVER_ADDRESS=0.0.0.0 显式放开。
+  address: ${SERVER_ADDRESS:127.0.0.1}
   # 经 Nginx 反代后仍要拿到真实来访 IP（手机端登记接口按 IP 限流依赖它）
   forward-headers-strategy: framework
 
@@ -61,9 +64,19 @@ aliyun:
 #   JWT_SECRET               必填，>=32 字符
 #   MYSQL_PROD_USER/PASS     必填
 #   ALIYUN_OSS_ACCESS_KEY_ID/SECRET  使用附件上传时必填
+#   CREDENTIAL_AES_KEY       必填，Base64 编码的 32 字节随机密钥（凭据保管库 AES-256-GCM）
+#     生成：PowerShell  $b = New-Object byte[] 32; [Security.Cryptography.RNGCryptoServiceProvider]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+#           Linux/macOS openssl rand -base64 32
+#     注意：历史仓库泄露过的默认密钥会被启动校验直接拒绝，必须用新生成的随机值。
+
+# 凭据保管库 AES-256 密钥（Base64 编码的 32 字节）。未配置或使用已泄露默认值都会拒绝启动。
+credential:
+  aes-key: ${CREDENTIAL_AES_KEY:}
 
 # 手机端问题登记的防刷阈值（内部员工场景，默认值已按同办公室共用出口 IP 放宽）
 ticket:
+  # 手机端二维码可用的 origin 白名单（逗号分隔）；留空则只返回当前请求自身 origin，不再枚举网卡
+  lan-origins: ${TICKET_LAN_ORIGINS:}
   rate:
     ip-count: 8            # 单 IP 在窗口内允许的提交次数
     ip-window-seconds: 600 # 窗口长度

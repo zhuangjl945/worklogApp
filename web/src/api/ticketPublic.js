@@ -46,7 +46,20 @@ export async function submitTicket(payload) {
 }
 
 function authHeader(accessToken) {
-  return { 'X-Ticket-Auth': accessToken || '' }
+  // 设备模式仍须后端校验 HttpOnly Cookie 与该单的绑定关系。
+  return { 'X-Ticket-Auth': accessToken || 'device' }
+}
+
+export function fetchMyTickets() {
+  return publicHttp.get('/mine', { headers: authHeader() })
+}
+
+export function rememberTicket(ticketNo, code) {
+  return publicHttp.post(`/${encodeURIComponent(ticketNo)}/remember`, null, { headers: authHeader(code) })
+}
+
+export function removeDeviceTicket(ticketNo) {
+  return publicHttp.post(`/${encodeURIComponent(ticketNo)}/forget`, null, { headers: authHeader() })
 }
 
 /** 凭单号 + 查询密码查进度；请求头名沿用 X-Ticket-Auth，值就是那 6 位查询密码 */
@@ -101,6 +114,9 @@ export async function tryDeleteTicketImage(formToken, key) {
   }
 }
 
+// 与服务端 OssPolicyService 的访客直传签名有效期一致。
+const UPLOAD_TIMEOUT_MS = 30000
+
 /** 直传到 OSS，结构与 utils/oss.js 一致 */
 export async function uploadTicketImage(formToken, file) {
   const resp = await fetchUploadPolicy(formToken, file?.name)
@@ -114,9 +130,18 @@ export async function uploadTicketImage(formToken, file) {
   if (p.contentType) fd.append('Content-Type', p.contentType)
   fd.append('file', file, file?.name || 'image.jpg')
 
-  const r = await fetch(p.host, { method: 'POST', body: fd })
-  if (!r.ok) throw new Error(`图片 ${file?.name || ''} 上传失败`)
-  return p.key
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), UPLOAD_TIMEOUT_MS)
+  try {
+    const r = await fetch(p.host, { method: 'POST', body: fd, signal: controller.signal })
+    if (!r.ok) throw new Error(`图片 ${file?.name || ''} 上传失败`)
+    return p.key
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('照片上传超时，请检查网络后重新选择照片')
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export default publicHttp

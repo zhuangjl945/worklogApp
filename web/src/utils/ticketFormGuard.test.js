@@ -5,12 +5,49 @@ import {
   isWeakQueryCode,
   normalizePhone,
   normalizeQueryCode,
+  prepareTicketDescription,
   randomQueryCode,
   resolveFormRules,
   stepBlockReason,
   stepIndexForField,
   submitBlockReason
 } from './ticketFormGuard.js'
+
+describe('手机端一页登记', () => {
+  it('只填写描述就能通过默认校验，照片和联系方式可留空', () => {
+    const fields = prepareTicketDescription('  三楼会议室\n空调不制冷  ')
+    assert.equal(fields.minLength, 5)
+    assert.equal(fields.title, '三楼会议室 空调不制冷')
+    assert.equal(fields.content, '三楼会议室\n空调不制冷')
+    assert.equal(submitBlockReason({ ...fields, queryCode: randomQueryCode() }), null)
+  })
+
+  it('把必填标题的长度要求显示在描述上，长描述只截取标题', () => {
+    const rules = { titleMinLen: 80, contentRequired: false, contentMinLen: 0 }
+    const content = '会议室空调不制冷。'.repeat(40)
+    const fields = prepareTicketDescription(content, rules)
+    assert.equal(fields.minLength, 80)
+    assert.equal(fields.title, content.slice(0, 80))
+    assert.equal(fields.content, content)
+    assert.equal(submitBlockReason({ ...fields, rules, queryCode: randomQueryCode() }), null)
+  })
+
+  it('标题选填且未达标题最短长度时交给服务端补齐', () => {
+    const rules = { titleRequired: false, titleMinLen: 20 }
+    const fields = prepareTicketDescription('三楼空调不制冷', rules)
+    assert.equal(fields.minLength, 5)
+    assert.equal(fields.title, '')
+    assert.equal(submitBlockReason({ ...fields, rules, queryCode: randomQueryCode() }), null)
+  })
+
+  it('不截断表情符号，渠道要求的电话和照片仍要校验', () => {
+    const fields = prepareTicketDescription('漏'.repeat(59) + '💧水')
+    assert.equal(fields.title, '漏'.repeat(59))
+    const payload = { ...fields, queryCode: randomQueryCode(), needPhone: true, rules: { minImages: 1 } }
+    assert.equal(submitBlockReason(payload)?.field, 'f-phone')
+    assert.equal(submitBlockReason({ ...payload, contactPhone: '888' })?.field, 'shots')
+  })
+})
 
 describe('submitBlockReason', () => {
   it('只填标题和描述、渠道要联系电话时不能静默放行', () => {

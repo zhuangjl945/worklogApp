@@ -33,6 +33,8 @@ public class TicketPublicView {
     private Integer status;
     private String statusName;
     private Integer urgency;
+    private Integer rating;
+    private String ratingComment;
     private List<String> images;
     private String assigneeName;
 
@@ -80,6 +82,8 @@ public class TicketPublicView {
         v.setStatus(e.getStatus());
         v.setStatusName(statusName != null ? statusName : TicketStatus.labelOf(e.getStatus()));
         v.setUrgency(e.getUrgency());
+        v.setRating(e.getRating());
+        v.setRatingComment(e.getRatingComment());
         v.setAssigneeName(e.getAssigneeName());
         v.setCreateTime(e.getCreateTime());
         v.setDueTime(e.getDueTime());

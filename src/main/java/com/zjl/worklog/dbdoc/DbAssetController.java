@@ -18,6 +18,9 @@ import com.zjl.worklog.dbdoc.entity.DbSystemEntity;
 import com.zjl.worklog.dbdoc.entity.DbTableDocEntity;
 import com.zjl.worklog.dbdoc.entity.DbTableVersionEntity;
 import com.zjl.worklog.dbdoc.mapper.DbDocMapper;
+import com.zjl.worklog.security.Permission;
+import com.zjl.worklog.security.RequireRole;
+import com.zjl.worklog.security.Role;
 import com.zjl.worklog.security.UserContext;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -62,6 +65,7 @@ public class DbAssetController {
     }
 
     /** 新增系统 */
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.DBDOC_MANAGE)
     @PostMapping("/systems")
     public ApiResponse<DbSystemEntity> createSystem(@Valid @RequestBody SystemRequest req) {
         DbSystemEntity form = new DbSystemEntity();
@@ -78,6 +82,7 @@ public class DbAssetController {
     }
 
     /** 修改系统 */
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.DBDOC_MANAGE)
     @PutMapping("/systems/{id}")
     public ApiResponse<DbSystemEntity> updateSystem(@PathVariable Long id,
                                                     @Valid @RequestBody SystemRequest req) {
@@ -95,6 +100,7 @@ public class DbAssetController {
     }
 
     /** 删除系统（名下有库或表时会被服务层拦下） */
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.DBDOC_MANAGE)
     @DeleteMapping("/systems/{id}")
     public ApiResponse<Boolean> deleteSystem(@PathVariable Long id) {
         assetService.deleteSystem(id);
@@ -118,12 +124,14 @@ public class DbAssetController {
     }
 
     /** 新增数据库用户 */
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.DBDOC_MANAGE)
     @PostMapping("/databases")
     public ApiResponse<DbDatabaseEntity> createDatabase(@Valid @RequestBody DatabaseRequest req) {
         return ApiResponse.ok(assetService.createDatabase(toEntity(req, new DbDatabaseEntity()), currentUserId()));
     }
 
     /** 修改数据库用户 */
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.DBDOC_MANAGE)
     @PutMapping("/databases/{id}")
     public ApiResponse<DbDatabaseEntity> updateDatabase(@PathVariable Long id,
                                                         @Valid @RequestBody DatabaseRequest req) {
@@ -132,6 +140,7 @@ public class DbAssetController {
     }
 
     /** 启用/停用数据库用户 */
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.DBDOC_MANAGE)
     @PostMapping("/databases/{id}/toggle")
     public ApiResponse<DbDatabaseEntity> toggleDatabase(@PathVariable Long id,
                                                         @RequestParam Integer status) {
@@ -139,6 +148,7 @@ public class DbAssetController {
     }
 
     /** 删除数据库用户（名下有表会被拦下） */
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.DBDOC_MANAGE)
     @DeleteMapping("/databases/{id}")
     public ApiResponse<Boolean> deleteDatabase(@PathVariable Long id) {
         assetService.deleteDatabase(id);
@@ -173,6 +183,7 @@ public class DbAssetController {
     }
 
     /** 人工补充说明 / 手工调整在用与疑似下线 */
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.DBDOC_MANAGE)
     @PutMapping("/tables/{id}/manual")
     public ApiResponse<DbTableDocEntity> updateTableManual(@PathVariable Long id,
                                                            @RequestBody ManualRequest req) {
@@ -184,6 +195,7 @@ public class DbAssetController {
      * 与导入共用同一套差异判定 —— 真变了才覆盖当前快照并留一条 MANUAL 历史版本，
      * 那条版本的 batch_id 为空，事后一眼分得清「人改的」还是「脚本导的」。
      */
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.DBDOC_MANAGE)
     @PutMapping("/tables/{id}/structure")
     public ApiResponse<ManualEditView> updateTableStructure(@PathVariable Long id,
                                                             @RequestBody StructureRequest req) {
@@ -191,12 +203,14 @@ public class DbAssetController {
     }
 
     /** 手工建档一张表：现场只有零散几张表、凑不出一份建表脚本时，直接在目录里补 */
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.DBDOC_MANAGE)
     @PostMapping("/tables")
     public ApiResponse<DbTableDocEntity> createTable(@RequestBody StructureRequest req) {
         return ApiResponse.ok(importService.createTableManually(req.getDatabaseId(), req.toSchema(), currentUserId()));
     }
 
     /** 删除表登记 */
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.DBDOC_MANAGE)
     @DeleteMapping("/tables/{id}")
     public ApiResponse<Boolean> deleteTable(@PathVariable Long id) {
         assetService.deleteTable(id);
@@ -225,18 +239,21 @@ public class DbAssetController {
     // ============================== 预览与导入 ==============================
 
     /** 导入前差异预览，不落库 */
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.DBDOC_MANAGE)
     @PostMapping("/preview-diff")
     public ApiResponse<DiffPreview> previewDiff(@Valid @RequestBody PreviewRequest req) {
         return ApiResponse.ok(importService.preview(req.getSql(), req.getDatabaseId(), req.getTables()));
     }
 
     /** 解析并增量合并进目录 */
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.DBDOC_MANAGE)
     @PostMapping("/import")
     public ApiResponse<ImportResult> importSql(@Valid @RequestBody ImportRequest req) {
         return ApiResponse.ok(importService.importSql(req, currentUserId()));
     }
 
     /** 把 v1 遗留的未归类记录重新导入目录 */
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.DBDOC_MANAGE)
     @PostMapping("/batches/{id}/rearchive")
     public ApiResponse<ImportResult> rearchive(@PathVariable Long id, @RequestBody ImportRequest req) {
         DbDocEntity legacy = batchMapper.selectById(id);

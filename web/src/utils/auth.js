@@ -31,8 +31,18 @@ const profile = ref(null)
 /** 缓存归属的 token：换账号（含退出）后指纹不符会自动重新拉取，省掉手动清理 */
 let cachedToken = null
 
+// 审计 M-8：令牌只放 sessionStorage（关标签页即失效）。
+// 老版本存在 localStorage 的令牌一次性搬过来并删除持久副本，避免残留被 XSS 翻走。
+try {
+  const legacy = localStorage.getItem('access_token')
+  if (legacy) {
+    if (!sessionStorage.getItem('access_token')) sessionStorage.setItem('access_token', legacy)
+    localStorage.removeItem('access_token')
+  }
+} catch { /* 隐私模式等异常忽略 */ }
+
 function tokenNow() {
-  return localStorage.getItem('access_token') || ''
+  return sessionStorage.getItem('access_token') || ''
 }
 
 /**

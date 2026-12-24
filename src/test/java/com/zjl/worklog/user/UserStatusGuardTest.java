@@ -4,6 +4,7 @@ import com.zjl.worklog.common.exception.BizException;
 import com.zjl.worklog.security.CurrentUser;
 import com.zjl.worklog.security.PasswordService;
 import com.zjl.worklog.security.Role;
+import com.zjl.worklog.security.TokenRevocationService;
 import com.zjl.worklog.security.UserContext;
 import com.zjl.worklog.user.entity.UserEntity;
 import com.zjl.worklog.user.mapper.UserMapper;
@@ -34,7 +35,7 @@ class UserStatusGuardTest {
 
     private final UserMapper userMapper = mock(UserMapper.class);
     private final UserController controller =
-            new UserController(userMapper, mock(PasswordService.class));
+            new UserController(userMapper, mock(PasswordService.class), mock(TokenRevocationService.class));
 
     @AfterEach
     void clearContext() {

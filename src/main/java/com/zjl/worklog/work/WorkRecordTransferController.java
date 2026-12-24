@@ -12,6 +12,7 @@ import com.zjl.worklog.work.mapper.WorkRecordMapper;
 import com.zjl.worklog.work.mapper.WorkRecordTransferMapper;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
@@ -84,6 +85,7 @@ public class WorkRecordTransferController {
     }
 
     @PostMapping("/{id}/accept")
+    @Transactional(rollbackFor = Exception.class)
     public ApiResponse<Boolean> accept(@PathVariable Long id) {
         CurrentUser cu = requireLogin();
 

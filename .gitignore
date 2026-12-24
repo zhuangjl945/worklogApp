@@ -63,3 +63,7 @@ application-prod.yml
 # Vite 本地缓存
 web/.vite/
 .vite/
+
+# 审计 L-11：本地临时产物不入库
+.tmp_navicat/
+_fix_styles.js

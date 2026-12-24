@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   fetchTicketDetail,
+  removeDeviceTicket,
   loadTicketImage,
   reporterConfirm,
   reporterRate,
@@ -17,6 +18,7 @@ import { forgetTicket, getAccessToken, saveTicket } from '../../utils/ticketVaul
 import './mobile.css'
 
 const route = useRoute()
+const router = useRouter()
 const ticketNo = String(route.params.ticketNo || '').toUpperCase()
 
 const loading = ref(true)
@@ -27,6 +29,10 @@ const objectUrls = ref([])
 
 const replyText = ref('')
 const replyShots = ref([])
+const rateValue = ref(0)
+const rateComment = ref('')
+const ratingPanel = ref(null)
+const scrollToRatingAfterConfirm = ref(false)
 const busy = ref(false)
 const notice = ref('')
 
@@ -82,13 +88,9 @@ function parseServerTime(text) {
 }
 
 onMounted(async () => {
-  // 查询密码优先取链接里带的（提交成功页跳转过来），否则取本机存过的
+  // 兼容旧链接和未迁移的会话。没有旧凭证时自动使用浏览器授权。
   accessToken.value = String(route.query.auth || '') || getAccessToken(ticketNo)
-  if (!accessToken.value) {
-    errorMsg.value = '缺少查询密码，请回到「查询进度」用单号重新查询'
-    loading.value = false
-    return
-  }
+  if (route.query.auth) await router.replace({ name: 'm-ticket', params: { ticketNo } })
   await refresh()
 })
 
@@ -119,6 +121,9 @@ async function refresh() {
   try {
     const resp = await fetchTicketDetail(ticketNo, accessToken.value)
     detail.value = resp.data
+    if (detail.value?.channelCode) {
+      try { localStorage.setItem('last_ticket_channel', detail.value.channelCode) } catch { /* 忽略存储限制 */ }
+    }
     saveTicket(ticketNo, accessToken.value, resp.data?.title)
     await renderImages()
   } catch (e) {
@@ -153,6 +158,11 @@ async function run(action, okMessage) {
     await action()
     notice.value = okMessage
     await refresh()
+    if (scrollToRatingAfterConfirm.value && canRate.value) {
+      scrollToRatingAfterConfirm.value = false
+      await nextTick()
+      ratingPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
   } catch (e) {
     errorMsg.value = e?.message || '操作失败，请稍后再试'
   } finally {
@@ -216,6 +226,7 @@ function onReply() {
 }
 
 function onConfirm() {
+  scrollToRatingAfterConfirm.value = true
   run(() => reporterConfirm(ticketNo, accessToken.value), '已确认解决，感谢反馈')
 }
 
@@ -226,12 +237,22 @@ function onReopen() {
 }
 
 function onRate(star) {
-  run(() => reporterRate(ticketNo, accessToken.value, { rating: star }), '评价已提交')
+  rateValue.value = star
+  run(() => reporterRate(ticketNo, accessToken.value, { rating: star, comment: rateComment.value.trim() || null }), '评价已提交')
 }
 
-function forget() {
-  forgetTicket(ticketNo)
-  notice.value = '已从本机记录中移除，工单本身仍在科室系统里'
+async function forget() {
+  if (busy.value || !window.confirm('移除后此浏览器将无法直接查看该工单，恢复时需使用找回凭证。确定移除？')) return
+  busy.value = true
+  try {
+    await removeDeviceTicket(ticketNo)
+    forgetTicket(ticketNo)
+    await router.replace('/m/query')
+  } catch (e) {
+    errorMsg.value = e?.message || '移除失败，请重试'
+  } finally {
+    busy.value = false
+  }
 }
 </script>
 
@@ -239,7 +260,7 @@ function forget() {
   <div class="m-shell">
     <header class="m-topbar">
       <h1>工单详情</h1>
-      <RouterLink class="m-link" to="/m/query">查询其他</RouterLink>
+      <div class="m-topbar-links"><button class="m-link action" type="button" @click="detail?.channelCode ? router.push(`/m/${detail.channelCode}`) : router.push('/m/query')">＋ 登记新工单</button><RouterLink class="m-link" to="/m/query">我的工单</RouterLink></div>
     </header>
 
     <main class="m-body">
@@ -288,6 +309,22 @@ function forget() {
         <div v-if="errorMsg" class="m-error">{{ errorMsg }}</div>
         <div v-if="notice" class="m-note">{{ notice }}</div>
 
+        <!-- 确认完成后紧跟评价区，用户可直接评价 -->
+        <div v-if="canRate" ref="ratingPanel" class="m-card m-card--rating">
+          <span class="m-section-title">处理结果满意吗</span>
+          <div class="m-stars">
+            <button v-for="n in 5" :key="n" type="button" :class="{ on: n <= rateValue }"
+                    :disabled="busy" @click.prevent="rateValue = n">★</button>
+          </div>
+          <textarea v-model="rateComment" class="m-textarea" maxlength="255" placeholder="可以写下对处理结果的意见（选填）"></textarea>
+          <button class="m-btn" style="margin-top:12px" type="button" :disabled="busy" @click.prevent="onRate(rateValue)">提交评价</button>
+        </div>
+        <div v-else-if="detail.rating" class="m-card m-card--rating">
+          <span class="m-section-title">我的满意度评价</span>
+          <div class="m-stars m-stars--readonly"><span v-for="n in 5" :key="n" :class="{ on: n <= detail.rating }">★</span></div>
+          <p v-if="detail.ratingComment" class="m-rating-comment">{{ detail.ratingComment }}</p>
+        </div>
+
         <!-- 处理进展时间线 -->
         <div class="m-card">
           <span class="m-section-title">处理进展</span>
@@ -300,15 +337,6 @@ function forget() {
               <p v-if="l.remark">{{ l.remark }}</p>
             </li>
           </ul>
-        </div>
-
-        <!-- 满意度评价 -->
-        <div v-if="canRate" class="m-card">
-          <span class="m-section-title">处理结果满意吗</span>
-          <div class="m-stars">
-            <button v-for="n in 5" :key="n" type="button" :class="{ on: n <= (detail.rating || 0) }"
-                    :disabled="busy" @click="onRate(n)">★</button>
-          </div>
         </div>
 
         <!-- 补充说明 -->
@@ -337,7 +365,7 @@ function forget() {
           </div>
         </div>
 
-        <button class="m-btn ghost" style="margin-top: 12px" type="button" @click="forget">从本机记录中移除</button>
+        <button class="m-btn ghost" style="margin-top: 12px" type="button" :disabled="busy" @click="forget">从本浏览器移除</button>
       </template>
 
       <!-- 空状态 -->
@@ -345,7 +373,7 @@ function forget() {
         <div class="m-center-ic">🔒</div>
         <div>{{ errorMsg || '没有找到这条登记' }}</div>
         <RouterLink class="m-btn ghost" style="margin-top:20px;text-align:center;text-decoration:none;display:inline-block;width:auto;padding:12px 24px" to="/m/query">
-          返回查询
+          返回我的工单
         </RouterLink>
       </div>
     </main>

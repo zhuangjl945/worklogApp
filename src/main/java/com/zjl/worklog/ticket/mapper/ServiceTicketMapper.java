@@ -1,6 +1,9 @@
 package com.zjl.worklog.ticket.mapper;
 
+import com.zjl.worklog.ticket.dto.TicketDeviceItem;
 import com.zjl.worklog.ticket.entity.ServiceTicketEntity;
+import com.zjl.worklog.ticket.dto.TicketSatisfactionSummary;
+import com.zjl.worklog.ticket.dto.TicketSatisfactionTrend;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -17,6 +20,17 @@ public interface ServiceTicketMapper {
 
     /** 按对外单号查，供手机端凭单号+令牌查进度 */
     ServiceTicketEntity selectByNo(@Param("ticketNo") String ticketNo);
+
+    boolean hasDeviceGrant(@Param("hash") String hash);
+
+    int bindDevice(@Param("hash") String hash, @Param("ticketNo") String ticketNo,
+                   @Param("days") int days);
+
+    List<TicketDeviceItem> listDeviceTickets(@Param("hash") String hash);
+
+    ServiceTicketEntity selectDeviceTicket(@Param("hash") String hash, @Param("ticketNo") String ticketNo);
+
+    int forgetDeviceTicket(@Param("hash") String hash, @Param("ticketNo") String ticketNo);
 
     long count(@Param("deptId") Long deptId,
                @Param("statusList") List<Integer> statusList,
@@ -80,4 +94,6 @@ public interface ServiceTicketMapper {
 
     /** 渠道当日提交数，用于渠道日配额兜底（内存限流重启会清零，这条不会） */
     long countTodayByChannel(@Param("channelId") Long channelId);
+    TicketSatisfactionSummary satisfactionSummary(@Param("deptId") Long deptId, @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+    List<TicketSatisfactionTrend> satisfactionTrend(@Param("deptId") Long deptId, @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 }

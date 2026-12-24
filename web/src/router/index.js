@@ -29,6 +29,7 @@ const TicketInboxView = () => import('../views/TicketInboxView.vue')
 const TaskBoardView = () => import('../views/TaskBoardView.vue')
 const TicketDetailView = () => import('../views/TicketDetailView.vue')
 const TicketChannelView = () => import('../views/TicketChannelView.vue')
+const TicketSatisfactionReportView = () => import('../views/TicketSatisfactionReportView.vue')
 // 凭据保管库：敏感数据单独拆页，首屏不必多背一个加解密组件
 const CredentialListView = () => import('../views/CredentialListView.vue')
 const SqlSnippetView = () => import('../views/SqlSnippetView.vue')
@@ -38,6 +39,8 @@ const DbDocCatalogView = () => import('../views/DbDocCatalogView.vue')
 const DbDocSystemView = () => import('../views/DbDocSystemView.vue')
 const DbDocListView = () => import('../views/DbDocListView.vue')
 const DbDocDetailView = () => import('../views/DbDocDetailView.vue')
+// 审计日志：仅管理员使用，按需加载不进首屏主包
+const AuditLogView = () => import('../views/AuditLogView.vue')
 
 const router = createRouter({
   history: createWebHistory(),
@@ -55,16 +58,19 @@ const router = createRouter({
         { path: 'board', name: 'board', component: TaskBoardView },
         // 详情页不在侧边菜单里，标签名靠 meta.label 提供，否则顶部 Tab 会显示成一串路径
         { path: 'tickets/:id', name: 'ticket-detail', component: TicketDetailView, meta: { label: '工单处理' } },
+        { path: 'reports/ticket-satisfaction', name: 'report-ticket-satisfaction', component: TicketSatisfactionReportView },
 
         // --- supplier ---
         { path: 'supplier/list', name: 'supplier-list', component: SupplierListView },
-        { path: 'supplier/edit', name: 'supplier-create', component: SupplierEditView },
-        { path: 'supplier/edit/:id', name: 'supplier-edit', component: SupplierEditView },
+        // 台账维护收给科室管理员（服务端 supplier.manage 同步收口）；列表仍对登录用户开放
+        { path: 'supplier/edit', name: 'supplier-create', component: SupplierEditView, meta: { roles: ['DEPT_ADMIN'], permission: 'supplier.manage' } },
+        { path: 'supplier/edit/:id', name: 'supplier-edit', component: SupplierEditView, meta: { roles: ['DEPT_ADMIN'], permission: 'supplier.manage' } },
 
         // --- db-doc ---
-        { path: 'db-doc/systems', name: 'db-doc-systems', component: DbDocSystemView },
+        // 系统资产维护与 SQL 导入是“写”入口，收给科室管理员（服务端 dbDoc.manage 同步收口）
+        { path: 'db-doc/systems', name: 'db-doc-systems', component: DbDocSystemView, meta: { roles: ['DEPT_ADMIN'], permission: 'dbDoc.manage' } },
         { path: 'db-doc/catalog', name: 'db-doc-catalog', component: DbDocCatalogView },
-        { path: 'db-doc/parse', name: 'db-doc-parse', component: DbDocParseView },
+        { path: 'db-doc/parse', name: 'db-doc-parse', component: DbDocParseView, meta: { roles: ['DEPT_ADMIN'], permission: 'dbDoc.manage' } },
         { path: 'db-doc/list', name: 'db-doc-list', component: DbDocListView },
         { path: 'db-doc/detail/:id', name: 'db-doc-detail', component: DbDocDetailView, meta: { label: '文档详情' } },
         { path: 'sql-snippets', name: 'sql-snippets', component: SqlSnippetView },
@@ -89,6 +95,8 @@ const router = createRouter({
         { path: 'ticket-channels', name: 'ticket-channels', component: TicketChannelView, meta: { roles: ['DEPT_ADMIN'], permission: 'ticketChannel.manage' } },
         { path: 'sys-configs', name: 'sys-configs', component: SystemConfigView, meta: { roles: ['ADMIN'], permission: 'sysConfig.manage' } },
         { path: 'permissions', name: 'permissions', component: PermissionView, meta: { roles: ['ADMIN'], permission: 'permission.manage' } },
+        // 审计日志固定 ADMIN，不挂权限点：查日志的门槛不允许被配置调低
+        { path: 'audit-logs', name: 'audit-logs', component: AuditLogView, meta: { roles: ['ADMIN'] } },
         {
           path: 'reports',
           children: [
@@ -109,7 +117,7 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   if (to.meta?.public) return true
-  const token = localStorage.getItem('access_token')
+  const token = sessionStorage.getItem('access_token')
   if (!token) return { path: '/login', query: { redirect: to.fullPath } }
 
   const roles = to.meta?.roles

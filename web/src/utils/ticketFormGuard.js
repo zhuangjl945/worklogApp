@@ -35,6 +35,22 @@ export function resolveFormRules(source) {
   return { ...DEFAULT_FORM_RULES, ...(source || {}) }
 }
 
+/** 登记页只有一个描述框。标题沿用服务端的 60 字摘要，必填时兼顾渠道的长度要求。 */
+export function prepareTicketDescription(raw, source) {
+  const rules = resolveFormRules(source)
+  const content = String(raw || '').trim()
+  const minLength = Math.max(1, rules.contentMinLen, rules.titleRequired ? rules.titleMinLen : 0)
+  const line = content.replace(/[\r\n\t]/g, ' ')
+  const limit = Math.max(60, rules.titleMinLen)
+  let title = line.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '').trimEnd()
+  // 截断处恰好是空格或表情时，尽量向后取完整的字，仍遵守标题 200 字上限。
+  if (title.length < rules.titleMinLen) {
+    title = line.slice(0, 200).replace(/[\uD800-\uDBFF]$/, '').trimEnd()
+    if (!rules.titleRequired && title.length < rules.titleMinLen) title = ''
+  }
+  return { content, title, minLength }
+}
+
 /**
  * 查询密码的硬规则：6 位数字，不能是全同/连号/常见组合。
  *
@@ -74,13 +90,16 @@ export function isWeakQueryCode(code) {
   return allSame || asc || desc
 }
 
-/** 随机换一个：给「懒得想」的报修人兜底，同样避开弱口令 */
+/** 每次登记独立生成查询密码，排除弱口令，不使用固定的兜底密码。 */
 export function randomQueryCode() {
-  for (let i = 0; i < 20; i++) {
-    const code = String(Math.floor(Math.random() * 1e6)).padStart(QUERY_CODE_LENGTH, '0')
+  const sample = new Uint32Array(1)
+  while (true) {
+    crypto.getRandomValues(sample)
+    const value = sample[0] >>> 12
+    if (value >= 1e6) continue
+    const code = String(value).padStart(QUERY_CODE_LENGTH, '0')
     if (!isWeakQueryCode(code)) return code
   }
-  return '802719'
 }
 
 export function normalizePhone(raw) {

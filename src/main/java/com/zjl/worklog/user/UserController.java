@@ -14,8 +14,10 @@ import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import com.zjl.worklog.security.CurrentUser;
 import com.zjl.worklog.security.PasswordService;
+import com.zjl.worklog.security.TokenRevocationService;
 import com.zjl.worklog.security.Permission;
 import com.zjl.worklog.security.RequireRole;
 import com.zjl.worklog.security.Role;
@@ -38,6 +40,8 @@ public class UserController {
 
     private final UserMapper userMapper;
     private final PasswordService passwordService;
+    /** 审计 M-1：管理动作后强制下线目标用户的旧 token */
+    private final TokenRevocationService tokenRevocationService;
 
     /** 统一转 UserView，roleLabel 由后端给，省得前端各维护一份中文映射 */
     private static UserView toView(UserEntity u) {
@@ -68,9 +72,11 @@ public class UserController {
         UserRoleGuard.guardLastAdmin(userMapper, existed, newRole, newStatus);
     }
 
-    public UserController(UserMapper userMapper, PasswordService passwordService) {
+    public UserController(UserMapper userMapper, PasswordService passwordService,
+                          TokenRevocationService tokenRevocationService) {
         this.userMapper = userMapper;
         this.passwordService = passwordService;
+        this.tokenRevocationService = tokenRevocationService;
     }
 
     @GetMapping("/count")
@@ -81,7 +87,8 @@ public class UserController {
             @RequestParam(required = false) String deptIds,
             @RequestParam(required = false) Integer status
     ) {
-        return ApiResponse.ok(userMapper.count(username, realName, deptId, parseDeptIds(deptIds), status));
+        // LIKE 转义（审计 L-9）：%/_/反斜杠按字面匹配，mapper 端再包 %...%
+        return ApiResponse.ok(userMapper.count(escapeLike(username), escapeLike(realName), deptId, parseDeptIds(deptIds), status));
     }
 
     @GetMapping
@@ -97,6 +104,9 @@ public class UserController {
         if (page < 1) page = 1;
         if (size < 1) size = 10;
 
+        // LIKE 转义（审计 L-9）：%/_/反斜杠按字面匹配，mapper 端再包 %...%
+        username = escapeLike(username);
+        realName = escapeLike(realName);
         List<Long> deptIdList = parseDeptIds(deptIds);
         long total = userMapper.count(username, realName, deptId, deptIdList, status);
         long offset = (page - 1) * size;
@@ -129,12 +139,18 @@ public class UserController {
             @RequestParam(defaultValue = "200") long size
     ) {
         long limit = Math.min(Math.max(size, 1), 500);
+        // LIKE 转义（审计 L-9）：与列表页同一口径
         List<UserRosterView> out = userMapper
-                .selectPage(0, limit, username, realName, deptId, parseDeptIds(deptIds), 1)
+                .selectPage(0, limit, escapeLike(username), escapeLike(realName), deptId, parseDeptIds(deptIds), 1)
                 .stream()
                 .map(u -> new UserRosterView(u.getId(), u.getUsername(), u.getRealName(), u.getDeptId()))
                 .toList();
         return ApiResponse.ok(out);
+    }
+
+    /** LIKE 通配符转义：null 透传，反斜杠、%、_ 全部按字面处理（审计 L-9） */
+    private static String escapeLike(String raw) {
+        return raw == null ? null : raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     private List<Long> parseDeptIds(String deptIds) {
@@ -201,6 +217,11 @@ public class UserController {
         update.setStatus(req.getStatus());
 
         userMapper.update(update);
+        // 审计 M-1：角色/状态/科室任一变化都影响数据权限边界，吊销旧 token
+        boolean changedDept = req.getDeptId() != null && !req.getDeptId().equals(existed.getDeptId());
+        if (changedRoleOrStatus || changedDept) {
+            tokenRevocationService.revokeUser(id);
+        }
         return ApiResponse.ok(true);
     }
 
@@ -211,6 +232,8 @@ public class UserController {
             throw new BizException(40001, "用户不存在");
         }
         userMapper.updatePassword(id, passwordService.encode(req.getNewPassword()));
+        // 审计 M-1：口令已重置，旧 token 立即失效，防止旧会话继续操作
+        tokenRevocationService.revokeUser(id);
         return ApiResponse.ok(true);
     }
 
@@ -233,6 +256,10 @@ public class UserController {
         guardSelfLock(id, changed);
         guardLastAdmin(existed, Role.of(existed.getRole()), req.getStatus());
         userMapper.updateStatus(id, req.getStatus());
+        // 审计 M-1：账号被禁用时立即吊销其全部旧 token
+        if (changed && Integer.valueOf(0).equals(req.getStatus())) {
+            tokenRevocationService.revokeUser(id);
+        }
         return ApiResponse.ok(true);
     }
 
@@ -350,6 +377,8 @@ public class UserController {
         guardSelfLock(existed.getId(), true);
         guardLastAdmin(existed, newRole, existed.getStatus());
         userMapper.updateRole(existed.getId(), newRole.name());
+        // 审计 M-1：角色变更后旧 token 里的角色声明已过期，强制重新登录取新权限
+        tokenRevocationService.revokeUser(existed.getId());
         // 回写内存对象，调用方拿到的就是调整后的状态，不用再查一次库
         existed.setRole(newRole.name());
         return true;
@@ -367,6 +396,9 @@ public class UserController {
         @NotBlank
         private String username;
         @NotBlank
+        // 审计 L-7：口令强度——8~64 位、无空白、字母与数字都要有
+        @Pattern(regexp = "^(?=.*[A-Za-z])(?=.*\\d)\\S{8,64}$",
+                message = "密码须为8~64位且同时包含字母和数字，不能含空格")
         private String password;
         @NotBlank
         private String realName;
@@ -467,6 +499,9 @@ public class UserController {
 
     public static class UpdatePasswordRequest {
         @NotBlank
+        // 审计 L-7：重置口令与创建口令同一强度口径
+        @Pattern(regexp = "^(?=.*[A-Za-z])(?=.*\\d)\\S{8,64}$",
+                message = "密码须为8~64位且同时包含字母和数字，不能含空格")
         private String newPassword;
 
         public String getNewPassword() {

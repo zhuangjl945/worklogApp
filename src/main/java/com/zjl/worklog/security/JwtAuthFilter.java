@@ -22,9 +22,11 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     private static final Logger log = LoggerFactory.getLogger(JwtAuthFilter.class);
 
     private final JwtTokenService tokenService;
+    private final TokenRevocationService revocationService;
 
-    public JwtAuthFilter(JwtTokenService tokenService) {
+    public JwtAuthFilter(JwtTokenService tokenService, TokenRevocationService revocationService) {
         this.tokenService = tokenService;
+        this.revocationService = revocationService;
     }
 
     @Override
@@ -35,6 +37,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         // 3) 静态资源与 SPA 页面壳（.html）不需要身份。
         // 注意：跳过过滤器意味着 UserContext 为空，这些接口内部绝不可依赖登录态。
         return "/api/auth/login".equals(uri)
+                || "/api/auth/captcha".equals(uri)
                 || uri.startsWith("/api/public/")
                 || uri.startsWith("/assets/")
                 || uri.endsWith(".html");
@@ -50,6 +53,13 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                     String token = auth.substring(7).trim();
                     if (!token.isEmpty()) {
                         Claims claims = tokenService.parseClaims(token);
+
+                        // 吊销检查（审计 M-1）：登出/被管理员强制下线的 token 按未登录处理
+                        if (revocationService.isRevoked(token, claims)) {
+                            log.debug("JWT 已吊销，按未登录处理");
+                            filterChain.doFilter(request, response);
+                            return;
+                        }
 
                         Long userId = Long.valueOf(claims.getSubject());
                         String username = claims.get("username", String.class);

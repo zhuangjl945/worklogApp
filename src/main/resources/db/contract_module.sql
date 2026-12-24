@@ -96,7 +96,7 @@ CREATE TABLE contract_payment_plan (
   recorded_by BIGINT COMMENT '登记人ID',
   recorded_time DATETIME COMMENT '登记时间',
 
-  status TINYINT DEFAULT 10 COMMENT '状态：10待付款 20已付款 30已逾期',
+  status TINYINT NOT NULL DEFAULT 10 COMMENT '状态：10待付款 20已付款 30已逾期',
   created_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   PRIMARY KEY (id),
   KEY idx_contract_id (contract_id),

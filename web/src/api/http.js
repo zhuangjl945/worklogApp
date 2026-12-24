@@ -20,10 +20,11 @@ function notifyForbidden(msg) {
 
 http.interceptors.request.use((config) => {
   // 登录接口不携带 Token
-  if (config.url === '/auth/login' || config.url === 'auth/login') {
+  if (config.url === '/auth/login' || config.url === 'auth/login'
+      || config.url === '/auth/captcha' || config.url === 'auth/captcha') {
     return config
   }
-  const auth = localStorage.getItem('access_token')
+  const auth = sessionStorage.getItem('access_token')
   if (auth) {
     config.headers = config.headers ?? {}
     config.headers.Authorization = auth
@@ -43,7 +44,7 @@ http.interceptors.response.use(
     }
 
     if (body.code === 401) {
-      localStorage.removeItem('access_token')
+      sessionStorage.removeItem('access_token')
       if (!location.pathname.startsWith('/login')) {
         const redirect = encodeURIComponent(location.pathname + location.search)
         window.location.href = `/login?redirect=${redirect}`

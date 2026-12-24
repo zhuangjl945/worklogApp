@@ -74,6 +74,9 @@ class TicketGuardTest {
         assertFalse(limiter.acquire("submit:ip:10.0.0.1", 3, 60), "第 4 次应被拒");
         // 换 IP 不受影响
         assertTrue(limiter.acquire("submit:ip:10.0.0.2", 3, 60));
+        // 登录成功后要能清掉该账号的失败计数，否则合法用户会被自己刚才的输错锁在门外
+        limiter.forget("submit:ip:10.0.0.1");
+        assertTrue(limiter.acquire("submit:ip:10.0.0.1", 3, 60), "忘记该键后应重新放行");
     }
 
     @Test
@@ -91,12 +94,12 @@ class TicketGuardTest {
     void formTokenIsSingleUse() {
         TicketFormTokenService service = new TicketFormTokenService();
         String token = service.issue(7L, "10.0.0.1");
-        assertEquals(7L, service.require(token));
+        assertEquals(7L, service.require(token, "10.0.0.1"));
 
         String other = service.issue(8L, "10.0.0.2");
         service.consume(other);
         try {
-            service.require(other);
+            service.require(other, "10.0.0.2");
             fail("已消费的令牌不应再可用");
         } catch (RuntimeException expected) {
             // 令牌被拒时抛的是 BizException，这里只关心它确实被拒

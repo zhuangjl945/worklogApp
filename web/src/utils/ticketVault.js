@@ -1,16 +1,25 @@
 /**
- * 报修人本机的「我的工单」记录。
- * 单号 + 查询密码只存在手机本地：用户不需要注册，本机查进度时也不用重复输密码。
- * 清浏览器数据会丢，届时凭「单号 + 自己设的 6 位密码」照样能查；
- * 真把密码也忘了，只能让科室按单号代查（后端仍存着工单）。
+ * 仅供旧记录迁移或浏览器无法保存设备凭证时临时使用。
+ * 免密列表由服务端根据 HttpOnly Cookie 返回，关联成功后清理对应的会话密码。
  * accessToken 是本机存储的既有字段名，装的就是那 6 位查询密码，改名会让老记录读不出来。
  */
 const KEY = 'my_tickets_v1'
-const MAX_KEEP = 30
+// 浏览器禁用会话存储或空间不足时，仍可在当前页面内查询和打开详情。
+let memoryList = null
+
+// 审计 M-8：查询密码属敏感数据，改放 sessionStorage；老 localStorage 记录一次性迁移后删除
+try {
+  const legacy = localStorage.getItem(KEY)
+  if (legacy) {
+    if (!sessionStorage.getItem(KEY)) sessionStorage.setItem(KEY, legacy)
+    localStorage.removeItem(KEY)
+  }
+} catch { /* 隐私模式等异常忽略 */ }
 
 function readAll() {
+  if (memoryList) return memoryList
   try {
-    const raw = localStorage.getItem(KEY)
+    const raw = sessionStorage.getItem(KEY)
     const list = raw ? JSON.parse(raw) : []
     return Array.isArray(list) ? list : []
   } catch {
@@ -20,9 +29,10 @@ function readAll() {
 
 function writeAll(list) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(list.slice(0, MAX_KEEP)))
+    sessionStorage.setItem(KEY, JSON.stringify(list))
+    memoryList = null
   } catch {
-    /* 隐私模式下写入会抛错，忽略即可 */
+    memoryList = list
   }
 }
 
@@ -34,7 +44,7 @@ export function saveTicket(ticketNo, accessToken, title) {
 }
 
 export function listTickets() {
-  return readAll()
+  return readAll().map(item => ({ ...item }))
 }
 
 export function getAccessToken(ticketNo) {
