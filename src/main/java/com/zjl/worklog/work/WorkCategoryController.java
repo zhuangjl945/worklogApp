@@ -1,5 +1,8 @@
 package com.zjl.worklog.work;
 
+import com.zjl.worklog.security.Permission;
+import com.zjl.worklog.security.RequireRole;
+import com.zjl.worklog.security.Role;
 import com.zjl.worklog.common.api.ApiResponse;
 import com.zjl.worklog.common.api.PageResponse;
 import com.zjl.worklog.common.exception.BizException;
@@ -61,6 +64,7 @@ public class WorkCategoryController {
     }
 
     @PostMapping
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.WORK_CATEGORY_MANAGE)
     public ApiResponse<Map<String, Long>> create(@Valid @RequestBody CreateCategoryRequest req) {
         Long deptId = currentDeptId();
         // admin 全局查重：同一个 categoryCode 在全系统唯一（避免 admin 误创建导致多个科室重复）
@@ -75,6 +79,7 @@ public class WorkCategoryController {
         entity.setCategoryCode(req.getCategoryCode());
         entity.setCategoryName(req.getCategoryName());
         entity.setDescription(req.getDescription());
+        entity.setTemplateJson(blankToNull(req.getTemplateJson()));
         entity.setStatus(req.getStatus() == null ? 1 : req.getStatus());
 
         categoryMapper.insert(entity);
@@ -82,6 +87,7 @@ public class WorkCategoryController {
     }
 
     @PutMapping("/{id}")
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.WORK_CATEGORY_MANAGE)
     public ApiResponse<Boolean> update(@PathVariable Long id, @Valid @RequestBody UpdateCategoryRequest req) {
         Long deptId = currentDeptId();
         WorkCategory existed = categoryMapper.selectById(id, deptId);
@@ -94,12 +100,16 @@ public class WorkCategoryController {
         update.setDeptId(deptId);
         update.setCategoryName(req.getCategoryName());
         update.setDescription(req.getDescription());
+        if (req.getTemplateJson() != null) {
+            update.setTemplateJson(req.getTemplateJson());
+        }
         update.setStatus(req.getStatus());
         categoryMapper.update(update);
         return ApiResponse.ok(true);
     }
 
     @DeleteMapping("/{id}")
+    @RequireRole(value = Role.DEPT_ADMIN, permission = Permission.WORK_CATEGORY_MANAGE)
     public ApiResponse<Boolean> delete(@PathVariable Long id) {
         Long deptId = currentDeptId();
         WorkCategory existed = categoryMapper.selectById(id, deptId);
@@ -110,12 +120,18 @@ public class WorkCategoryController {
         return ApiResponse.ok(true);
     }
 
+    private static String blankToNull(String s) {
+        if (s == null || s.isBlank()) return null;
+        return s;
+    }
+
     public static class CreateCategoryRequest {
         @NotBlank
         private String categoryCode;
         @NotBlank
         private String categoryName;
         private String description;
+        private String templateJson;
         private Integer status;
 
         public String getCategoryCode() {
@@ -142,6 +158,14 @@ public class WorkCategoryController {
             this.description = description;
         }
 
+        public String getTemplateJson() {
+            return templateJson;
+        }
+
+        public void setTemplateJson(String templateJson) {
+            this.templateJson = templateJson;
+        }
+
         public Integer getStatus() {
             return status;
         }
@@ -155,6 +179,7 @@ public class WorkCategoryController {
         @NotBlank
         private String categoryName;
         private String description;
+        private String templateJson;
         private Integer status;
 
         public String getCategoryName() {
@@ -171,6 +196,14 @@ public class WorkCategoryController {
 
         public void setDescription(String description) {
             this.description = description;
+        }
+
+        public String getTemplateJson() {
+            return templateJson;
+        }
+
+        public void setTemplateJson(String templateJson) {
+            this.templateJson = templateJson;
         }
 
         public Integer getStatus() {

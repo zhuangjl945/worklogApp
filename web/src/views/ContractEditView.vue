@@ -7,8 +7,9 @@ import { contractCreate, contractDetail, contractUpdate } from '../api/contract'
 import { me } from '../api/auth'
 import { supplierPage, supplierCreate, supplierNextCode } from '../api/supplier'
 import { deptTree, deptMyRootChildren } from '../api/dept'
-import { userPage } from '../api/user'
-import { ossPolicy, ossDeleteObject } from '../api/work'
+import { userRoster } from '../api/user'
+import { parseFileUrlList, removedUrls, tryDeleteOssObject, uploadToOss } from '../utils/oss'
+import FilePreviewDialog from '../components/FilePreviewDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -33,6 +34,7 @@ const form = reactive({
   contractAmount: 0,
   startDate: '',
   endDate: '',
+  isLongTerm: false,
   signDate: '',
   paymentTerms: 1,
   deptId: null,
@@ -68,7 +70,20 @@ const rules = {
   contractDirection: [{ required: true, message: '请选择合同方向', trigger: 'change' }],
   contractAmount: [{ required: true, message: '请输入合同总额', trigger: 'blur' }],
   startDate: [{ required: true, message: '请选择开始日期', trigger: 'change' }],
-  endDate: [{ required: true, message: '请选择结束日期', trigger: 'change' }]
+  endDate: [{
+    validator: (_rule, value, callback) => {
+      if (form.isLongTerm) {
+        callback()
+        return
+      }
+      if (!value) {
+        callback(new Error('请选择结束日期'))
+        return
+      }
+      callback()
+    },
+    trigger: 'change'
+  }]
 }
 
 const suppliers = ref([])
@@ -143,8 +158,9 @@ async function loadDepts() {
 
 async function loadManagers(query) {
   try {
-    const resp = await userPage({ realName: query, size: 2000, deptIds: myRootDeptIds.value?.join?.(',') })
-    managers.value = resp.data.records
+    // 选人只要花名册：/users 分页现在是系统管理员专属，普通员工拿它会 403
+    const resp = await userRoster({ realName: query, size: 200, deptIds: myRootDeptIds.value?.join?.(',') })
+    managers.value = resp.data || []
   } catch (e) {}
 }
 
@@ -161,9 +177,12 @@ async function loadDetail() {
     }
 
     Object.assign(form, data)
+    form.isLongTerm = !!data.isLongTerm
+    if (form.isLongTerm) form.endDate = ''
     if (typeof data.paymentSchedule === 'string') {
       form.paymentSchedule = JSON.parse(data.paymentSchedule || '[]')
     }
+    originalFileUrls.value = parseFileUrlList(form.contractFileUrl)
   } catch (e) {
     ElMessage.error(e?.message || '加载详情失败')
   } finally {
@@ -179,9 +198,21 @@ function removePlan(index) {
   form.paymentSchedule.splice(index, 1)
 }
 
+function onLongTermChange(on) {
+  if (on) {
+    form.endDate = ''
+    formRef.value?.clearValidate?.('endDate')
+    if (form.paymentTerms === 4) {
+      ElMessage.warning('长期合同无法按止期自动生成月结计划，请改用分期或一次性')
+      form.paymentTerms = 1
+      form.paymentSchedule = []
+    }
+  }
+}
+
 function generateMonthlyPlans() {
-  if (!form.startDate || !form.endDate) {
-    ElMessage.warning('请先选择合同开始和结束日期')
+  if (form.isLongTerm || !form.startDate || !form.endDate) {
+    ElMessage.warning(form.isLongTerm ? '长期合同请手工维护付款计划' : '请先选择合同开始和结束日期')
     form.paymentTerms = 1
     return
   }
@@ -234,16 +265,14 @@ function onSupplierChange(val) {
 
 const uploadLoading = ref(false)
 const pendingFiles = ref([])
+const originalFileUrls = ref([])
 
-const existingFiles = computed(() => {
-  if (!form.contractFileUrl) return []
-  try {
-    const parsed = JSON.parse(form.contractFileUrl)
-    return Array.isArray(parsed) ? parsed : [form.contractFileUrl]
-  } catch (e) {
-    return [form.contractFileUrl]
-  }
-})
+const existingFiles = computed(() => parseFileUrlList(form.contractFileUrl))
+
+const previewRef = ref()
+function previewFile(url) {
+  previewRef.value?.open(url)
+}
 
 function handleFileChange(file) {
   const f = file?.raw || file
@@ -261,18 +290,9 @@ function removePendingFile(index) {
   pendingFiles.value.splice(index, 1)
 }
 
-async function removeExistingFile(url) {
-  try {
-    const u = new URL(url)
-    const key = u.pathname.startsWith('/') ? u.pathname.substring(1) : u.pathname
-    await ossDeleteObject({ key })
-
-    const files = existingFiles.value.filter(x => x !== url)
-    form.contractFileUrl = files.length > 0 ? JSON.stringify(files) : ''
-    ElMessage.success('已删除')
-  } catch (e) {
-    ElMessage.error(e?.message || '删除失败')
-  }
+function removeExistingFile(url) {
+  const files = existingFiles.value.filter((x) => x !== url)
+  form.contractFileUrl = files.length > 0 ? JSON.stringify(files) : ''
 }
 
 async function uploadPendingFilesToOss() {
@@ -282,25 +302,7 @@ async function uploadPendingFilesToOss() {
   const urls = []
   try {
     for (const f of pendingFiles.value) {
-      const policyResp = await ossPolicy({ dir: 'contracts' })
-      const p = policyResp.data
-
-      const formData = new FormData()
-      formData.append('key', p.key)
-      formData.append('policy', p.policy)
-      formData.append('OSSAccessKeyId', p.accessKeyId)
-      formData.append('signature', p.signature)
-      formData.append('file', f)
-
-      const resp = await fetch(p.host, {
-        method: 'POST',
-        body: formData
-      })
-
-      if (!resp.ok) {
-        throw new Error(`文件 ${f.name} 上传失败`)
-      }
-      urls.push(p.url)
+      urls.push(await uploadToOss(f, 'contracts'))
     }
     pendingFiles.value = []
     return urls
@@ -330,14 +332,24 @@ async function submit() {
         form.contractFileUrl = allUrls.length > 0 ? JSON.stringify(allUrls) : ''
       }
 
+      const payload = {
+        ...form,
+        isLongTerm: !!form.isLongTerm,
+        endDate: form.isLongTerm ? null : form.endDate
+      }
       if (isEdit) {
-        await contractUpdate(id, form)
+        await contractUpdate(id, payload)
         ElMessage.success('更新成功')
       } else {
-        const resp = await contractCreate(form)
+        const resp = await contractCreate(payload)
         ElMessage.success('创建成功')
         router.replace(`/contract/detail/${resp.data.id}`)
       }
+      const kept = parseFileUrlList(form.contractFileUrl)
+      for (const url of removedUrls(originalFileUrls.value, kept)) {
+        tryDeleteOssObject(url)
+      }
+      originalFileUrls.value = kept
     } catch (e) {
       ElMessage.error(e?.message || '提交失败')
     }
@@ -446,7 +458,17 @@ onMounted(async () => {
           </el-col>
           <el-col :xs="24" :sm="12" :md="8">
             <el-form-item label="有效期（止）" prop="endDate">
-              <el-date-picker v-model="form.endDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+              <div class="end-date-row">
+                <el-date-picker
+                  v-model="form.endDate"
+                  type="date"
+                  value-format="YYYY-MM-DD"
+                  :disabled="form.isLongTerm"
+                  placeholder="选择结束日期"
+                  style="flex: 1; min-width: 0"
+                />
+                <el-checkbox v-model="form.isLongTerm" @change="onLongTermChange">长期</el-checkbox>
+              </div>
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12" :md="8">
@@ -494,7 +516,7 @@ onMounted(async () => {
             <el-icon><Tickets /></el-icon>
             <div style="flex: 1">
               <div v-for="(u, idx) in existingFiles" :key="idx" style="display: flex; align-items: center; gap: 8px; margin: 2px 0">
-                <el-link :href="u" target="_blank" rel="noopener" type="primary">已上传附件{{ existingFiles.length > 1 ? idx + 1 : '' }}</el-link>
+                <el-link type="primary" @click.prevent="previewFile(u)">已上传附件{{ existingFiles.length > 1 ? idx + 1 : '' }}</el-link>
                 <el-button link type="danger" size="small" @click="removeExistingFile(u)">移除</el-button>
               </div>
             </div>
@@ -591,13 +613,21 @@ onMounted(async () => {
         <el-button type="primary" :loading="supplierFormLoading" @click="submitSupplier">确定</el-button>
       </template>
     </el-dialog>
+    <FilePreviewDialog ref="previewRef" />
   </div>
 </template>
 
 <style scoped>
+.end-date-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+
 .page {
   padding: 0;
-  background-color: #f5f7fa;
+  background-color: var(--g-bg-subtle);
   min-height: calc(100vh - 60px);
 }
 
@@ -614,7 +644,7 @@ onMounted(async () => {
 .page-header {
   margin-bottom: 32px;
   padding-bottom: 16px;
-  border-bottom: 1px solid #f0f0f0;
+  border-bottom: 1px solid var(--g-border);
 }
 
 .titleWrap {
@@ -625,13 +655,13 @@ onMounted(async () => {
 
 .titleIcon {
   font-size: 24px;
-  color: #409eff;
+  color: var(--g-text);
 }
 
 .title {
   font-size: 20px;
   font-weight: 600;
-  color: #303133;
+  color: var(--g-text);
 }
 
 .form {
@@ -649,7 +679,7 @@ onMounted(async () => {
 .divider-text {
   font-size: 15px;
   font-weight: 600;
-  color: #606266;
+  color: var(--g-text-secondary);
 }
 
 .upload-item {
@@ -658,23 +688,23 @@ onMounted(async () => {
 
 .upload-tip {
   font-size: 13px;
-  color: #909399;
+  color: var(--g-text-muted);
   margin-top: 8px;
 }
 
 .uploaded-file {
   margin-top: 12px;
   padding: 10px 16px;
-  background-color: #f0f7ff;
+  background-color: var(--g-bg-subtle);
   border-radius: 4px;
   display: flex;
   align-items: center;
   gap: 10px;
-  border: 1px solid #d9ecff;
+  border: 1px solid var(--g-bg-muted);
 }
 
 .uploaded-file a {
-  color: #409eff;
+  color: var(--g-text);
   text-decoration: none;
   font-size: 14px;
   flex: 1;
@@ -701,7 +731,7 @@ onMounted(async () => {
 .plan-title {
   font-size: 14px;
   font-weight: 600;
-  color: #606266;
+  color: var(--g-text-secondary);
 }
 
 .plan-table {
@@ -712,11 +742,11 @@ onMounted(async () => {
   margin-top: 16px;
   text-align: right;
   font-size: 14px;
-  color: #606266;
+  color: var(--g-text-secondary);
 }
 
 .amount-tag {
-  color: #f56c6c;
+  color: var(--g-danger);
   font-weight: 700;
   font-size: 16px;
 }
@@ -724,7 +754,7 @@ onMounted(async () => {
 .bottom-actions {
   margin-top: 40px;
   padding: 24px 0;
-  border-top: 1px solid #f0f0f0;
+  border-top: 1px solid var(--g-border);
   display: flex;
   justify-content: center;
   gap: 16px;
@@ -742,3 +772,4 @@ onMounted(async () => {
   margin: 20px 0 12px;
 }
 </style>
+

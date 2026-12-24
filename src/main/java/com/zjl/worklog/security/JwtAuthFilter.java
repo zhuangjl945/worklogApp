@@ -5,6 +5,8 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.lang.NonNull;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -17,6 +19,8 @@ import java.util.Collections;
 
 public class JwtAuthFilter extends OncePerRequestFilter {
 
+    private static final Logger log = LoggerFactory.getLogger(JwtAuthFilter.class);
+
     private final JwtTokenService tokenService;
 
     public JwtAuthFilter(JwtTokenService tokenService) {
@@ -26,8 +30,14 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(@NonNull HttpServletRequest request) {
         String uri = request.getRequestURI();
-        // 登录接口和静态资源不走此过滤器，防止干扰和循环引用
-        return "/api/auth/login".equals(uri) || uri.startsWith("/assets/") || uri.endsWith(".html");
+        // 免登录路径直接跳过本过滤器，省掉一次无意义的签名校验：
+        // 1) 登录接口本身还没有 token；2) /api/public/** 是手机端访客接口，靠渠道签名 + 限流保护；
+        // 3) 静态资源与 SPA 页面壳（.html）不需要身份。
+        // 注意：跳过过滤器意味着 UserContext 为空，这些接口内部绝不可依赖登录态。
+        return "/api/auth/login".equals(uri)
+                || uri.startsWith("/api/public/")
+                || uri.startsWith("/assets/")
+                || uri.endsWith(".html");
     }
 
     @Override
@@ -39,23 +49,25 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 try {
                     String token = auth.substring(7).trim();
                     if (!token.isEmpty()) {
-                    Claims claims = tokenService.parseClaims(token);
+                        Claims claims = tokenService.parseClaims(token);
 
-                    Long userId = Long.valueOf(claims.getSubject());
-                    String username = claims.get("username", String.class);
-                    Long deptId = claims.get("deptId", Long.class);
-                    String realName = claims.get("realName", String.class);
+                        Long userId = Long.valueOf(claims.getSubject());
+                        String username = claims.get("username", String.class);
+                        Long deptId = claims.get("deptId", Long.class);
+                        String realName = claims.get("realName", String.class);
+                        // 签发于角色体系之前的旧 token 没有 role claim，Role.of(null) 兜底成 USER：
+                        // 宁可让老 token 权限变小，也不能让它绕过收口
+                        Role role = Role.of(claims.get("role", String.class));
 
-                    UserContext.set(new CurrentUser(userId, username, deptId, realName));
+                        UserContext.set(new CurrentUser(userId, username, deptId, realName, role));
 
-                    User principal = new User(username, "N/A", Collections.emptyList());
-                    UsernamePasswordAuthenticationToken authentication =
-                            new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
-                    SecurityContextHolder.getContext().setAuthentication(authentication);
+                        User principal = new User(username, "N/A", Collections.emptyList());
+                        UsernamePasswordAuthenticationToken authentication =
+                                new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
+                        SecurityContextHolder.getContext().setAuthentication(authentication);
                     }
                 } catch (Exception e) {
-                    // 仅记录核心信息，避免触发全量 request 打印
-                    logger.warn("JWT failed: " + e.getMessage());
+                    log.warn("JWT failed: {}", e.getMessage());
                 }
             }
             filterChain.doFilter(request, response);

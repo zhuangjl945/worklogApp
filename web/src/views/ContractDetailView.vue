@@ -33,7 +33,8 @@ async function doRenew() {
   }
 }
 import { me } from '../api/auth'
-import { ossPolicy, ossDeleteObject } from '../api/work'
+import { parseFileUrlList, tryDeleteOssObject, uploadToOss } from '../utils/oss'
+import FilePreviewDialog from '../components/FilePreviewDialog.vue'
 
 const route = useRoute()
 const id = route.params.id
@@ -189,15 +190,12 @@ const attachDialogVisible = ref(false)
 const uploadLoading = ref(false)
 const pendingFiles = ref([])
 
-const existingFiles = computed(() => {
-  if (!contract.value?.contractFileUrl) return []
-  try {
-    const parsed = JSON.parse(contract.value.contractFileUrl)
-    return Array.isArray(parsed) ? parsed : [contract.value.contractFileUrl]
-  } catch (e) {
-    return [contract.value.contractFileUrl]
-  }
-})
+const existingFiles = computed(() => parseFileUrlList(contract.value?.contractFileUrl))
+
+const previewRef = ref()
+function previewFile(url) {
+  previewRef.value?.open(url)
+}
 
 function handleFileChange(file) {
   const f = file?.raw || file
@@ -222,9 +220,7 @@ async function removeExistingFile(url) {
     const newUrlStr = files.length > 0 ? JSON.stringify(files) : null
     await contractUpdateAttachments(id, { contractFileUrl: newUrlStr })
 
-    const u = new URL(url)
-    const key = u.pathname.startsWith('/') ? u.pathname.substring(1) : u.pathname
-    await ossDeleteObject({ key })
+    await tryDeleteOssObject(url)
 
     contract.value.contractFileUrl = newUrlStr
     ElMessage.success('已删除')
@@ -245,18 +241,7 @@ async function submitAttachments() {
   try {
     const newUrls = []
     for (const f of pendingFiles.value) {
-      const policyResp = await ossPolicy({ dir: 'contracts' })
-      const p = policyResp.data
-      const formData = new FormData()
-      formData.append('key', p.key)
-      formData.append('policy', p.policy)
-      formData.append('OSSAccessKeyId', p.accessKeyId)
-      formData.append('signature', p.signature)
-      formData.append('file', f)
-
-      const resp = await fetch(p.host, { method: 'POST', body: formData })
-      if (!resp.ok) throw new Error(`文件 ${f.name} 上传失败`)
-      newUrls.push(p.url)
+      newUrls.push(await uploadToOss(f, 'contracts'))
     }
 
     const allUrls = [...existingFiles.value, ...newUrls]
@@ -316,16 +301,18 @@ onMounted(async () => {
           <el-descriptions-item label="合同金额"><span class="amount">¥ {{ contract.contractAmount }}</span></el-descriptions-item>
           <el-descriptions-item label="签订日期">{{ contract.signDate || '-' }}</el-descriptions-item>
           <el-descriptions-item label="开始日期">{{ contract.startDate }}</el-descriptions-item>
-          <el-descriptions-item label="结束日期">{{ contract.endDate }}</el-descriptions-item>
+          <el-descriptions-item label="结束日期">{{ contract.isLongTerm ? '长期' : (contract.endDate || '-') }}</el-descriptions-item>
           <el-descriptions-item label="参与方">
             <span v-if="contract.contractDirection === 1">供应商：{{ contract.supplierName }}</span>
             <span v-else>客户：{{ contract.customerName }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="负责人ID">{{ contract.managerId || '-' }}</el-descriptions-item>
           <el-descriptions-item label="合同附件">
-            <template v-if="contract.contractFileUrl">
-              <div v-for="(u, idx) in (() => { try { const p = JSON.parse(contract.contractFileUrl); return Array.isArray(p) ? p : [contract.contractFileUrl] } catch { return [contract.contractFileUrl] } })()" :key="idx" style="margin: 2px 0">
-                <el-link :href="u" target="_blank" rel="noopener" type="primary">查看附件{{ (() => { try { const p = JSON.parse(contract.contractFileUrl); return Array.isArray(p) && p.length > 1 } catch { return false } })() ? idx + 1 : '' }}</el-link>
+            <template v-if="existingFiles.length">
+              <div v-for="(u, idx) in existingFiles" :key="idx" style="margin: 2px 0">
+                <el-link type="primary" @click.prevent="previewFile(u)">
+                  在线浏览{{ existingFiles.length > 1 ? idx + 1 : '' }}
+                </el-link>
               </div>
             </template>
             <span v-else>-</span>
@@ -378,7 +365,7 @@ onMounted(async () => {
           <div class="section-title">现有附件</div>
           <div v-if="existingFiles.length > 0" class="file-list">
             <div v-for="(u, idx) in existingFiles" :key="idx" class="file-item">
-              <el-link :href="u" target="_blank" type="primary">附件 {{ idx + 1 }}</el-link>
+              <el-link type="primary" @click.prevent="previewFile(u)">附件 {{ idx + 1 }}</el-link>
               <el-button link type="danger" size="small" @click="removeExistingFile(u)">移除</el-button>
             </div>
           </div>
@@ -441,6 +428,8 @@ onMounted(async () => {
       </template>
     </el-dialog>
 
+    <FilePreviewDialog ref="previewRef" />
+
     <el-dialog v-model="addPlanDialogVisible" title="添加付款计划" width="480px" destroy-on-close>
       <el-form ref="addPlanFormRef" :model="addPlanForm" :rules="addPlanRules" label-width="100px">
         <el-form-item label="阶段名称" prop="planNo">
@@ -465,9 +454,10 @@ onMounted(async () => {
 .page { padding: 18px; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
 .titleWrap { display: flex; align-items: center; gap: 8px; }
-.titleIcon { font-size: 22px; color: #3b82f6; }
-.title { font-size: 18px; font-weight: 900; color: #111827; }
+.titleIcon { font-size: 22px; color: var(--g-text); }
+.title { font-size: 18px; font-weight: 900; color: var(--g-text); }
 .content-grid { display: flex; flex-direction: column; gap: 20px; }
 .amount { font-weight: bold; color: #f56c6c; font-size: 16px; }
 .card-header { font-weight: bold; display: flex; justify-content: space-between; align-items: center; }
 </style>
+

@@ -1,31 +1,3 @@
-<<<<<<< HEAD
-# Maven / Java build outputs
-/target/
-*.class
-
-# Logs
-*.log
-logs/
-
-# IDE files
-.idea/
-.vscode/
-*.iml
-
-# OS files
-.DS_Store
-Thumbs.db
-
-# Frontend
-/web/node_modules/
-/web/dist/
-/web/.vite/
-
-# Env files
-.env
-.env.*
-!.env.example
-=======
 # Java
 *.class
 *.log
@@ -87,4 +59,7 @@ application-prod.yml
 
 # 只保留模板文件
 !application.yml.example
->>>>>>> dev
+
+# Vite 本地缓存
+web/.vite/
+.vite/
