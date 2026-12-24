@@ -29,6 +29,7 @@ const TicketInboxView = () => import('../views/TicketInboxView.vue')
 const TaskBoardView = () => import('../views/TaskBoardView.vue')
 const TicketDetailView = () => import('../views/TicketDetailView.vue')
 const TicketChannelView = () => import('../views/TicketChannelView.vue')
+const TicketSatisfactionReportView = () => import('../views/TicketSatisfactionReportView.vue')
 // 凭据保管库：敏感数据单独拆页，首屏不必多背一个加解密组件
 const CredentialListView = () => import('../views/CredentialListView.vue')
 const SqlSnippetView = () => import('../views/SqlSnippetView.vue')
@@ -57,6 +58,7 @@ const router = createRouter({
         { path: 'board', name: 'board', component: TaskBoardView },
         // 详情页不在侧边菜单里，标签名靠 meta.label 提供，否则顶部 Tab 会显示成一串路径
         { path: 'tickets/:id', name: 'ticket-detail', component: TicketDetailView, meta: { label: '工单处理' } },
+        { path: 'reports/ticket-satisfaction', name: 'report-ticket-satisfaction', component: TicketSatisfactionReportView },
 
         // --- supplier ---
         { path: 'supplier/list', name: 'supplier-list', component: SupplierListView },

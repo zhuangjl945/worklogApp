@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   fetchTicketDetail,
@@ -29,6 +29,10 @@ const objectUrls = ref([])
 
 const replyText = ref('')
 const replyShots = ref([])
+const rateValue = ref(0)
+const rateComment = ref('')
+const ratingPanel = ref(null)
+const scrollToRatingAfterConfirm = ref(false)
 const busy = ref(false)
 const notice = ref('')
 
@@ -117,6 +121,9 @@ async function refresh() {
   try {
     const resp = await fetchTicketDetail(ticketNo, accessToken.value)
     detail.value = resp.data
+    if (detail.value?.channelCode) {
+      try { localStorage.setItem('last_ticket_channel', detail.value.channelCode) } catch { /* 忽略存储限制 */ }
+    }
     saveTicket(ticketNo, accessToken.value, resp.data?.title)
     await renderImages()
   } catch (e) {
@@ -151,6 +158,11 @@ async function run(action, okMessage) {
     await action()
     notice.value = okMessage
     await refresh()
+    if (scrollToRatingAfterConfirm.value && canRate.value) {
+      scrollToRatingAfterConfirm.value = false
+      await nextTick()
+      ratingPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
   } catch (e) {
     errorMsg.value = e?.message || '操作失败，请稍后再试'
   } finally {
@@ -214,6 +226,7 @@ function onReply() {
 }
 
 function onConfirm() {
+  scrollToRatingAfterConfirm.value = true
   run(() => reporterConfirm(ticketNo, accessToken.value), '已确认解决，感谢反馈')
 }
 
@@ -224,7 +237,8 @@ function onReopen() {
 }
 
 function onRate(star) {
-  run(() => reporterRate(ticketNo, accessToken.value, { rating: star }), '评价已提交')
+  rateValue.value = star
+  run(() => reporterRate(ticketNo, accessToken.value, { rating: star, comment: rateComment.value.trim() || null }), '评价已提交')
 }
 
 async function forget() {
@@ -246,7 +260,7 @@ async function forget() {
   <div class="m-shell">
     <header class="m-topbar">
       <h1>工单详情</h1>
-      <RouterLink class="m-link" to="/m/query">我的工单</RouterLink>
+      <div class="m-topbar-links"><button class="m-link action" type="button" @click="detail?.channelCode ? router.push(`/m/${detail.channelCode}`) : router.push('/m/query')">＋ 登记新工单</button><RouterLink class="m-link" to="/m/query">我的工单</RouterLink></div>
     </header>
 
     <main class="m-body">
@@ -295,6 +309,22 @@ async function forget() {
         <div v-if="errorMsg" class="m-error">{{ errorMsg }}</div>
         <div v-if="notice" class="m-note">{{ notice }}</div>
 
+        <!-- 确认完成后紧跟评价区，用户可直接评价 -->
+        <div v-if="canRate" ref="ratingPanel" class="m-card m-card--rating">
+          <span class="m-section-title">处理结果满意吗</span>
+          <div class="m-stars">
+            <button v-for="n in 5" :key="n" type="button" :class="{ on: n <= rateValue }"
+                    :disabled="busy" @click.prevent="rateValue = n">★</button>
+          </div>
+          <textarea v-model="rateComment" class="m-textarea" maxlength="255" placeholder="可以写下对处理结果的意见（选填）"></textarea>
+          <button class="m-btn" style="margin-top:12px" type="button" :disabled="busy" @click.prevent="onRate(rateValue)">提交评价</button>
+        </div>
+        <div v-else-if="detail.rating" class="m-card m-card--rating">
+          <span class="m-section-title">我的满意度评价</span>
+          <div class="m-stars m-stars--readonly"><span v-for="n in 5" :key="n" :class="{ on: n <= detail.rating }">★</span></div>
+          <p v-if="detail.ratingComment" class="m-rating-comment">{{ detail.ratingComment }}</p>
+        </div>
+
         <!-- 处理进展时间线 -->
         <div class="m-card">
           <span class="m-section-title">处理进展</span>
@@ -307,15 +337,6 @@ async function forget() {
               <p v-if="l.remark">{{ l.remark }}</p>
             </li>
           </ul>
-        </div>
-
-        <!-- 满意度评价 -->
-        <div v-if="canRate" class="m-card">
-          <span class="m-section-title">处理结果满意吗</span>
-          <div class="m-stars">
-            <button v-for="n in 5" :key="n" type="button" :class="{ on: n <= (detail.rating || 0) }"
-                    :disabled="busy" @click="onRate(n)">★</button>
-          </div>
         </div>
 
         <!-- 补充说明 -->

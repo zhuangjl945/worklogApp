@@ -82,6 +82,8 @@
   opacity: .6;
 }
 
+.m-topbar-links { display: flex; align-items: center; gap: 12px; }
+
 /* 内容区 */
 
 .m-body {

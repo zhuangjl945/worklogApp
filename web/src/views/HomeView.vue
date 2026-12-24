@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter, RouterView } from 'vue-router'
-import { HomeFilled, Document, OfficeBuilding, UserFilled, Tickets, Postcard, CollectionTag, FolderOpened, Bell, Setting, DataBoard, Notebook, PieChart, EditPen, Fold, Expand, Close, Microphone, Mute, Key, Avatar, View as ViewIcon, Lock, Files, Connection, DocumentCopy, Calendar } from '@element-plus/icons-vue'
+import { HomeFilled, Document, OfficeBuilding, UserFilled, Tickets, Postcard, CollectionTag, FolderOpened, Bell, Setting, DataBoard, Notebook, PieChart, TrendCharts, EditPen, Fold, Expand, Close, Microphone, Mute, Key, Avatar, View as ViewIcon, Lock, Files, Connection, DocumentCopy, Calendar } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { can, clearProfile, ensurePermissions, ensureProfile, roleLabel } from '../utils/auth'
 import { workRecordTransferAccept, workRecordTransferPending, workRecordTransferReject } from '../api/work'
@@ -146,6 +146,7 @@ const menuSections = [
     icon: PieChart,
     items: [
       { path: '/reports/workload-category', label: '工作量统计', tabLabel: '工作量分类统计', icon: PieChart }
+      ,{ path: '/reports/ticket-satisfaction', label: '满意度统计', icon: TrendCharts }
     ]
   },
   {

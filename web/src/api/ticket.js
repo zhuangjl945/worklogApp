@@ -12,6 +12,7 @@ export async function ticketPage(params) {
 export async function ticketPendingCount() {
   return await http.get('/tickets/pending-count')
 }
+export async function ticketSatisfactionStats(params) { return await http.get('/tickets/stats/satisfaction', { params }) }
 
 export async function ticketDetail(id) {
   return await http.get(`/tickets/${id}`)

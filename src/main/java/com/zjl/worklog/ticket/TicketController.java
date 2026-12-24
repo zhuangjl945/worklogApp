@@ -8,6 +8,10 @@ import com.zjl.worklog.security.UserContext;
 import com.zjl.worklog.security.Permission;
 import com.zjl.worklog.security.RequireRole;
 import com.zjl.worklog.security.Role;
+import com.zjl.worklog.security.DataScope;
+import com.zjl.worklog.security.PermissionService;
+import com.zjl.worklog.security.Permission;
+import com.zjl.worklog.ticket.dto.TicketSatisfactionReport;
 import com.zjl.worklog.ticket.dto.TicketView;
 import com.zjl.worklog.ticket.entity.ServiceTicketEntity;
 import jakarta.validation.Valid;
@@ -52,10 +56,24 @@ public class TicketController {
 
     private final TicketService ticketService;
     private final com.zjl.worklog.oss.OssObjectReader ossObjectReader;
+    private final PermissionService permissions;
 
-    public TicketController(TicketService ticketService, com.zjl.worklog.oss.OssObjectReader ossObjectReader) {
+    public TicketController(TicketService ticketService, com.zjl.worklog.oss.OssObjectReader ossObjectReader, PermissionService permissions) {
         this.ticketService = ticketService;
         this.ossObjectReader = ossObjectReader;
+        this.permissions = permissions;
+    }
+
+    @GetMapping("/stats/satisfaction")
+    public ApiResponse<TicketSatisfactionReport> satisfactionStats(
+            @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime from,
+            @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime to,
+            @RequestParam(required = false) Long deptId) {
+        CurrentUser cu = requireLogin();
+        boolean crossDept = permissions.allows(cu, Permission.REPORT_DEPT_CROSS);
+        Long scope = crossDept ? deptId : cu.getDeptId();
+        if (!crossDept && scope == null) throw new BizException(40002, "当前账号未绑定科室，无法查看满意度统计");
+        return ApiResponse.ok(ticketService.satisfactionReport(scope, from, to));
     }
 
     /** 状态字典：给受理台的状态筛选下拉用，直接来自状态机枚举，保证前端不会出现非法状态 */

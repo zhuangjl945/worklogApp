@@ -8,6 +8,10 @@ import './mobile.css'
 const router = useRouter()
 const back = router.options.history.state?.back
 const formPath = back && router.resolve(back).name === 'm-form' ? back : ''
+const lastChannel = (() => {
+  try { return localStorage.getItem('last_ticket_channel') || '' } catch { return '' }
+})()
+const newTicketPath = computed(() => formPath || (lastChannel ? `/m/${lastChannel}` : ''))
 const tickets = ref([])
 const filter = ref('all')
 const refreshing = ref(false)
@@ -99,6 +103,11 @@ function openDetail(no) {
   router.push({ name: 'm-ticket', params: { ticketNo: no } })
 }
 
+function openNewTicket() {
+  if (newTicketPath.value) router.push(newTicketPath.value)
+  else listError.value = '请先扫描登记二维码获取登记入口。'
+}
+
 async function removeSaved(item) {
   if (busy.value || !window.confirm(`从此浏览器移除 ${item.ticketNo}？工单仍会保留，恢复时需使用找回凭证。`)) return
   removing.value = true
@@ -159,6 +168,8 @@ async function lookup() {
   <div class="m-shell">
     <header class="m-topbar">
       <h1>我的工单</h1>
+      <div class="m-topbar-links">
+      <button class="m-link action" type="button" @click="openNewTicket">＋ 登记新工单</button>
       <button class="m-link action" type="button" :disabled="checking"
               :aria-expanded="showLookup" aria-controls="lookup" @click="toggleLookup()">
         <svg v-if="!showLookup" width="18" height="18" viewBox="0 0 24 24" fill="none"
@@ -166,7 +177,7 @@ async function lookup() {
           <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
         </svg>
         {{ showLookup ? '收起查询' : '找回旧工单' }}
-      </button>
+      </button></div>
     </header>
 
     <main class="m-body">
@@ -183,7 +194,7 @@ async function lookup() {
         </svg>
         <h2>此浏览器暂无工单</h2>
         <div>登记后，再次打开这里就能查看进度。</div>
-        <RouterLink v-if="formPath" class="action primary" :to="formPath">返回登记</RouterLink>
+        <button class="action primary" type="button" @click="openNewTicket">返回登记</button>
       </div>
 
       <form v-if="showLookup" id="lookup" class="m-card" @submit.prevent="lookup">
@@ -250,8 +261,7 @@ async function lookup() {
       </template>
 
       <footer>
-        <RouterLink v-if="formPath && tickets.length" class="action primary" :to="formPath">＋ 登记新工单</RouterLink>
-        <div v-if="!formPath">如需登记新工单，请扫描登记二维码。</div>
+        <div v-if="!newTicketPath">如需登记新工单，请扫描登记二维码。</div>
         免密有效期一年，共用设备请及时移除工单。
       </footer>
     </main>

@@ -11,6 +11,7 @@ import com.zjl.worklog.ticket.dto.TicketFormRules;
 import com.zjl.worklog.ticket.dto.TicketMetaView;
 import com.zjl.worklog.ticket.dto.TicketPublicView;
 import com.zjl.worklog.ticket.dto.TicketView;
+import com.zjl.worklog.ticket.dto.TicketSatisfactionReport;
 import com.zjl.worklog.ticket.entity.ServiceTicketEntity;
 import com.zjl.worklog.ticket.entity.ServiceTicketLogEntity;
 import com.zjl.worklog.ticket.entity.TicketChannelEntity;
@@ -537,6 +538,13 @@ public class TicketService {
             throw new BizException(40001, "该工单已评价过");
         }
         writeLog(ticket.getId(), 0, null, "报修人", "RATE", "评分 " + rating + (StringUtils.hasText(comment) ? "：" + comment : ""), null, 1);
+    }
+
+    public TicketSatisfactionReport satisfactionReport(Long deptId, LocalDateTime from, LocalDateTime to) {
+        TicketSatisfactionReport r = new TicketSatisfactionReport();
+        r.setSummary(ticketMapper.satisfactionSummary(deptId, from, to));
+        r.setTrend(ticketMapper.satisfactionTrend(deptId, from, to));
+        return r;
     }
 
     /**

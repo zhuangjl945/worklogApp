@@ -22,6 +22,7 @@ import './mobile.css'
 
 const route = useRoute()
 const channelCode = String(route.params.channelCode || '').toUpperCase()
+try { localStorage.setItem('last_ticket_channel', channelCode) } catch { /* 忽略存储限制 */ }
 
 const DRAFT_KEY = `ticket_draft_${channelCode}`
 
