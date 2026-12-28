@@ -106,7 +106,18 @@ async function saveGroup() {
     // 回写原始值，清除脏标记
     for (const c of changed) {
       const target = items.find(i => i.id === c.id)
-      if (target) target.configValue = c.configValue
+      if (!target) continue
+      if (inputType(target) === 'password') {
+        // 敏感值后端按掩码下发：留空/回传掩码=保留原值，本地维持原掩码；
+        // 填了新值则本地也置为掩码，避免明文残留、刷新后被误标「已修改」
+        const submitted = (c.configValue ?? '').trim()
+        const keepsOld = submitted === '' || submitted === '******'
+        const masked = keepsOld ? (target.configValue ?? '') : '******'
+        target.configValue = masked
+        editValues[target.id] = masked
+      } else {
+        target.configValue = c.configValue
+      }
     }
     ElMessage.success('保存成功')
   } catch (e) {
@@ -192,6 +203,10 @@ function inputType(item) {
   // 文案由 switchLabels() 按键名分别给「必填/选填」和「开启/关闭」
   if (/(_required|_enabled)$/.test(key)) {
     return 'switch'
+  }
+  // 含凭证的参数（Webhook 带 access_token、加签密钥）走密码框，配合后端掩码显示
+  if (/webhook|_secret$/.test(key)) {
+    return 'password'
   }
   // 包含 "秒" / "次数" / "上限" / "MB" / "字数" / "张数" 的标签倾向于数字输入
   if (/秒|次数|上限|MB|分钟|小时|字数|张数|expire|count|qpm|size|min_|max_/i.test(label + key)) {
@@ -330,6 +345,15 @@ onMounted(load)
                 controls-position="right"
                 :disabled="!editable(item)"
                 style="width: 100%"
+              />
+              <!-- 密码类型：含凭证的参数，后端掩码下发；留空保存保留原值 -->
+              <el-input
+                v-else-if="inputType(item) === 'password'"
+                v-model="editValues[item.id]"
+                type="password"
+                show-password
+                :placeholder="item.configDesc || '请输入参数值'"
+                :disabled="!editable(item)"
               />
               <!-- 文本类型 -->
               <el-input

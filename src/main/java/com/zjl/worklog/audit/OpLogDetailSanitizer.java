@@ -67,6 +67,7 @@ final class OpLogDetailSanitizer {
                 try {
                     JsonNode node = mapper.readTree(body);
                     mask(node);
+                    maskSysConfigSecrets(node);
                     root.set("body", node);
                 } catch (Exception e) {
                     // 不是合法 JSON（或超出缓存被截断）：只记长度，不存原文，避免把口令原样落库
@@ -103,6 +104,34 @@ final class OpLogDetailSanitizer {
 
     private static boolean sensitive(String key) {
         return key != null && SENSITIVE_KEY.matcher(key).find();
+    }
+
+    /**
+     * 参数配置保存体里的敏感值：字段名是通用的 configValue，键名敏感词命中不了。
+     * 单条新增按 configGroup/configKey 精确定位；批量保存（[{id,configValue}] 无组键信息）
+     * 按凭证特征识别——这两个键的合法值必含 access_token= 或以 SEC 开头（保存校验强制），
+     * 普通参数（限流数字、日志级别等）的审计明细不受影响。
+     */
+    private static void maskSysConfigSecrets(JsonNode node) {
+        if (node instanceof ObjectNode obj) {
+            if (!obj.has("configValue")) {
+                return;
+            }
+            String group = obj.path("configGroup").asText("");
+            String key = obj.path("configKey").asText("");
+            boolean secretKey = "ticket_notify".equals(group)
+                    && ("dingtalk_webhook".equals(key) || "dingtalk_secret".equals(key));
+            String value = obj.path("configValue").asText("");
+            boolean credentialLike = value.contains("access_token=") || value.startsWith("SEC");
+            boolean batchItem = !obj.has("configGroup") && obj.has("id");
+            if (secretKey || (batchItem && credentialLike)) {
+                obj.put("configValue", "***");
+            }
+        } else if (node.isArray()) {
+            for (JsonNode child : node) {
+                maskSysConfigSecrets(child);
+            }
+        }
     }
 
     private static String decode(String raw) {

@@ -1,0 +1,2 @@
+
+ca8b352259d6c180d523ea776497182602ed1fdc	{"key":"make-fetch-happen:request-cache:https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz","integrity":"sha512-oLDq3jw7AcLqKWH2AhCpVTZl8mf6X2YReP+Neh0SJUzV/BdZYjth94tG5toiMB1PPrYtxOCfaoUCkvtuH+3AJA==","time":1798435343159,"size":2409319,"metadata":{"time":1798435299743,"url":"https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz","reqHeaders":{},"resHeaders":{"content-type":"application/octet-stream","date":"Mon, 28 Dec 2026 05:21:12 GMT","etag":"\"a696f7017234bbe1d44b328d99a22ee2\""},"options":{"compress":true}}}

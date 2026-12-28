@@ -32,6 +32,7 @@ import com.zjl.worklog.work.mapper.WorkRecordMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -96,6 +97,7 @@ public class TicketService {
     private final SysConfigMapper sysConfigMapper;
     private final SysConfigService sysConfig;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     /** 图片 key 的根前缀，与 OSS 配置保持一致 */
     @Value("${aliyun.oss.dir-prefix:}")
@@ -185,7 +187,8 @@ public class TicketService {
                          DeptMapper deptMapper,
                           SysConfigMapper sysConfigMapper,
                           SysConfigService sysConfig,
-                          ObjectMapper objectMapper) {
+                          ObjectMapper objectMapper,
+                          ApplicationEventPublisher eventPublisher) {
         this.ticketMapper = ticketMapper;
         this.logMapper = logMapper;
         this.channelMapper = channelMapper;
@@ -200,6 +203,7 @@ public class TicketService {
         this.sysConfigMapper = sysConfigMapper;
         this.sysConfig = sysConfig;
         this.objectMapper = objectMapper;
+        this.eventPublisher = eventPublisher;
     }
 
     // ------------------------------------------------------------ 手机端
@@ -369,6 +373,14 @@ public class TicketService {
 
         writeLog(entity.getId(), 0, null, firstNonBlank(entity.getContactName(), "报修人"),
                 "SUBMIT", "提交问题登记", entity.getImageUrls(), 1);
+
+        // 通知走 AFTER_COMMIT 监听（DingTalkNotifyService）：落库成功才推送，推送失败不影响本事务。
+        // 只带受理摘要，不带电话与查询密码；蜜罐假单在上面已提前 return，不会走到这里
+        eventPublisher.publishEvent(new TicketCreatedEvent(
+                entity.getId(), ticketNo, entity.getTitle(),
+                deptName(entity.getBizDeptId()),
+                urgencyLabel(loadUrgencyOptions(), nz(entity.getUrgency())),
+                entity.getLocation(), entity.getContactName(), entity.getDueTime()));
 
         return SubmitResult.real(ticketNo, queryCode);
     }

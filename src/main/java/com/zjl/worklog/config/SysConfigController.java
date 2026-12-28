@@ -49,6 +49,7 @@ public class SysConfigController {
      *   <li>system.jwt_expire_seconds → JwtTokenService 签发时读取（只允许缩短）</li>
      *   <li>upload.max_file_size_mb → OssController#policy 的直传大小上限</li>
      *   <li>urgency.* / ticket_flow.* / ticket_form.* → TicketService 的受理时限、自动确认、登记表单必填规则</li>
+     *   <li>ticket_notify.* → DingTalkNotifyService 的新工单钉钉推送开关与 Webhook/加签密钥（页面值优先、环境变量兜底；查询掩码显示）</li>
      *   <li>logging.* → LoggingLevelService 立刻改 Logback 级别</li>
      * </ul>
      *
@@ -70,7 +71,17 @@ public class SysConfigController {
             "urgency|*",
             "ticket_flow|*",
             "ticket_form|*",
+            "ticket_notify|*",
             "logging|*"
+    );
+
+    /**
+     * 含凭证的参数键（group|key）：查询一律掩码，保存留空保留原值。
+     * Webhook 带 access_token、加签密钥等同口令，页面和日志都不该再存一份明文。
+     */
+    private static final Set<String> SENSITIVE_KEYS = Set.of(
+            "ticket_notify|dingtalk_webhook",
+            "ticket_notify|dingtalk_secret"
     );
 
     private final SysConfigMapper sysConfigMapper;
@@ -97,6 +108,7 @@ public class SysConfigController {
         GROUP_LABELS.put("urgency",    "紧急程度");
         GROUP_LABELS.put("ticket_flow", "工单流转");
         GROUP_LABELS.put("ticket_form", "登记表单");
+        GROUP_LABELS.put("ticket_notify", "工单通知");
         GROUP_LABELS.put("logging", "日志级别");
     }
 
@@ -137,7 +149,13 @@ public class SysConfigController {
             boolean anyEditable = entry.getValue().stream()
                     .anyMatch(e -> isRuntimeEffective(e.getConfigGroup(), e.getConfigKey()));
             g.put("editable", anyEditable);
-            g.put("items", entry.getValue());
+            List<SysConfigEntity> items = entry.getValue();
+            for (SysConfigEntity item : items) {
+                if (isSensitive(item.getConfigGroup(), item.getConfigKey())) {
+                    item.setConfigValue(maskValue(item.getConfigValue()));
+                }
+            }
+            g.put("items", items);
             groups.add(g);
         }
 
@@ -153,7 +171,14 @@ public class SysConfigController {
     @GetMapping("/value")
     public ApiResponse<String> getValue(@RequestParam String group, @RequestParam String key) {
         SysConfigEntity entity = sysConfigMapper.selectByKey(group, key);
-        return ApiResponse.ok(entity != null ? entity.getConfigValue() : null);
+        if (entity == null) {
+            return ApiResponse.ok(null);
+        }
+        String value = entity.getConfigValue();
+        if (isSensitive(group, key)) {
+            value = maskValue(value);
+        }
+        return ApiResponse.ok(value);
     }
 
     // ── 批量保存（前端整组提交） ────────────────────────────────
@@ -170,11 +195,18 @@ public class SysConfigController {
         if (items == null || items.isEmpty()) {
             return ApiResponse.ok(true);
         }
+        List<BatchItem> toSave = new ArrayList<>();
         for (BatchItem item : items) {
             SysConfigEntity existed = requireEditable(item.getId());
+            if (isSensitive(existed.getConfigGroup(), existed.getConfigKey())
+                    && keepSensitiveValue(existed.getConfigValue(), item.getConfigValue())) {
+                // 留空或原样回传掩码 = 保留原值，不用空串冲掉已配好的密钥
+                continue;
+            }
             requireValidValue(existed, item.getConfigValue());
+            toSave.add(item);
         }
-        for (BatchItem item : items) {
+        for (BatchItem item : toSave) {
             sysConfigMapper.updateValue(item.getId(), item.getConfigValue());
         }
         // 让运行期快照立刻跟上，不用等 30 秒，也不用重启
@@ -262,12 +294,41 @@ public class SysConfigController {
             throw new BizException(40001, "「" + existed.getConfigLabel()
                     + "」只能是 TRACE、DEBUG、INFO、WARN、ERROR、OFF");
         }
+        if ("ticket_notify".equals(existed.getConfigGroup()) && value != null && !value.isBlank()) {
+            String key = existed.getConfigKey();
+            if ("dingtalk_webhook".equals(key)
+                    && !value.trim().startsWith(com.zjl.worklog.ticket.DingTalkNotifyService.WEBHOOK_PREFIX)) {
+                throw new BizException(40001, "「" + existed.getConfigLabel()
+                        + "」必须是钉钉官方机器人地址（https://oapi.dingtalk.com/robot/send?access_token=…）");
+            }
+            if ("dingtalk_secret".equals(key) && !value.trim().startsWith("SEC")) {
+                throw new BizException(40001, "「" + existed.getConfigLabel()
+                        + "」必须是 SEC 开头的加签密钥；机器人用关键词/IP 白名单时请留空");
+            }
+        }
     }
 
     private static void assertNotPermissionGroup(String group) {
         if (PermissionService.CONFIG_GROUP.equals(group)) {
             throw new BizException(40003, "权限门槛请到 系统管理-权限设置 调整，参数配置页不维护它");
         }
+    }
+
+    private static boolean isSensitive(String group, String key) {
+        return SENSITIVE_KEYS.contains(group + "|" + key);
+    }
+
+    /** 已配置的敏感值一律显示固定掩码；未配置返回空串让前端当普通空值渲染 */
+    private static String maskValue(String value) {
+        return value == null || value.isBlank() ? "" : "******";
+    }
+
+    /** 留空或原样回传掩码 = 保留原值；其余视为管理员填入的新值 */
+    private static boolean keepSensitiveValue(String stored, String submitted) {
+        if (submitted == null || submitted.isBlank()) {
+            return true;
+        }
+        return submitted.trim().equals(maskValue(stored));
     }
 
     /** 该键在运行期是否真有读取方；支持「组|*」整组放行 */

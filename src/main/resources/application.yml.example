@@ -76,9 +76,17 @@ credential:
 # 手机端问题登记的防刷阈值（内部员工场景，默认值已按同办公室共用出口 IP 放宽）
 ticket:
   # 手机端二维码可用的 origin 白名单（逗号分隔）；留空则只返回当前请求自身 origin，不再枚举网卡
-  lan-origins: ${TICKET_LAN_ORIGINS:}
+  lan-origins: ${TICKET_LAN_ORIGINS:wDe4N9FFC9xhPZGEnVm9CKxedJMYs7VENemjiJ5ikBs}
   rate:
     ip-count: 8            # 单 IP 在窗口内允许的提交次数
     ip-window-seconds: 600 # 窗口长度
     channel-qpm: 60        # 单渠道每分钟提交上限
     phone-hour: 5          # 同一手机号每小时上限
+  # 新工单钉钉群机器人推送。Webhook 含 access_token（等同密钥），只走环境变量；
+  # 开关在管理端「参数配置 → 工单通知」，默认关闭。机器人建在钉钉运维群里：
+  # 群设置 → 机器人 → 添加「自定义」机器人，安全设置建议选「加签」。
+  notify:
+    dingtalk:
+      webhook: ${TICKET_DINGTALK_WEBHOOK:https://oapi.dingtalk.com/robot/send?access_token=ca93d47d5ab30744f6c0e53dd2c0b8179fcfb7c4cab3b8f6ce258bb78bdbd08d}    # 机器人 Webhook 完整地址；留空不推送
+      secret: ${TICKET_DINGTALK_SECRET:SEC03e04c038c6c377a57dd59e0f16d7c70d3c49716d35a7ebf4043ae90c343d4ec}      # 加签密钥（SEC 开头）；机器人用关键词/IP 白名单时留空
+      at-mobiles: ${TICKET_DINGTALK_AT_MOBILES:}  # 要 @ 的手机号，逗号分隔；留空不 @

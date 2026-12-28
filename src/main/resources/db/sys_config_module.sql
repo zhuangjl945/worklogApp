@@ -60,6 +60,12 @@ INSERT INTO sys_config (config_group, config_key, config_value, config_label, co
 ('ticket_flow', 'auto_confirm_enabled', '1', '自动确认已解决',     '维修人员标记完成后，报修人在时限内未确认则由系统自动确认；关闭则一直等报修人亲手确认', 1),
 ('ticket_flow', 'auto_confirm_hours',   '8', '自动确认时限(小时)', '从标记完成时开始计时，1~168 小时；改完最迟下一轮扫描（约 5 分钟）生效，不用重启',      2),
 
+-- 工单通知：新工单钉钉群机器人推送。Webhook/加签密钥可在本页维护（页面掩码显示、留空保留原值），
+-- 环境变量 TICKET_DINGTALK_WEBHOOK / TICKET_DINGTALK_SECRET 作兜底；页面值优先
+('ticket_notify', 'dingtalk_enabled', '0', '钉钉推送开关', '新工单落库后推送到钉钉群；需先配好机器人 Webhook（本页或环境变量）再开启，1=开启 / 0=关闭', 1),
+('ticket_notify', 'dingtalk_webhook', '', '钉钉Webhook', '机器人 Webhook 完整地址（含 access_token，等同密钥）；留空回落环境变量 TICKET_DINGTALK_WEBHOOK，保存后掩码显示', 2),
+('ticket_notify', 'dingtalk_secret', '', '钉钉加签密钥', '加签密钥（SEC 开头）；留空回落环境变量 TICKET_DINGTALK_SECRET；机器人用关键词/IP 白名单时留空', 3),
+
 -- 紧急程度（受理时限，管理员可自由调整）
 -- sort_order = urgency code（工单里的 urgency 字段值），config_value = SLA 受理时限（分钟）
 ('urgency', 'urgent',    '30',    '紧急',     '最高优先级，要求 30 分钟内受理',       1),
@@ -133,4 +139,18 @@ SELECT * FROM (
 ) AS seed
 WHERE NOT EXISTS (
   SELECT 1 FROM `sys_config` s WHERE s.config_group = 'rate_limit' AND s.config_key = seed.b
+);
+
+-- ============================================================
+-- 已建库升级用：补上「工单通知」分组（重复执行安全）
+-- 只在键不存在时插入；Webhook/加签密钥页面可维护，环境变量兜底
+-- ============================================================
+INSERT INTO `sys_config` (config_group, config_key, config_value, config_label, config_desc, sort_order)
+SELECT * FROM (
+  SELECT 'ticket_notify' AS a, 'dingtalk_enabled' AS b, '0' AS c, '钉钉推送开关' AS d, '新工单落库后推送到钉钉群；需先配好机器人 Webhook（本页或环境变量）再开启，1=开启 / 0=关闭' AS e, 1 AS f
+  UNION ALL SELECT 'ticket_notify','dingtalk_webhook','','钉钉Webhook','机器人 Webhook 完整地址（含 access_token，等同密钥）；留空回落环境变量 TICKET_DINGTALK_WEBHOOK，保存后掩码显示',2
+  UNION ALL SELECT 'ticket_notify','dingtalk_secret','','钉钉加签密钥','加签密钥（SEC 开头）；留空回落环境变量 TICKET_DINGTALK_SECRET；机器人用关键词/IP 白名单时留空',3
+) AS seed
+WHERE NOT EXISTS (
+  SELECT 1 FROM `sys_config` s WHERE s.config_group = 'ticket_notify' AND s.config_key = seed.b
 );
