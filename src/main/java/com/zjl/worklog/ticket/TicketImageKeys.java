@@ -12,7 +12,18 @@ public final class TicketImageKeys {
     /** 渠道目录名，落在 dir-prefix 之下 */
     public static final String CHANNEL_ROOT = "tickets/";
 
+    /**
+     * 内部单（无渠道，如巡检异常转单）的虚拟渠道码：
+     * 回复传图落在 tickets/internal/ 下，校验与受理台预览复用同一条渠道目录通路。
+     */
+    public static final String INTERNAL_CODE = "internal";
+
     private TicketImageKeys() {
+    }
+
+    /** 巡检附件目录前缀，例如 work-records/inspection/（上传与保存校验共用） */
+    public static String inspectionPrefix(String dirPrefix) {
+        return normalizeDir(dirPrefix) + "inspection/";
     }
 
     /** 某渠道的图片目录前缀，例如 work-records/tickets/AB12CD34EF/ */

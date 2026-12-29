@@ -169,3 +169,15 @@ SELECT * FROM (
 WHERE NOT EXISTS (
   SELECT 1 FROM `sys_config` s WHERE s.config_group = 'system' AND s.config_key = seed.b
 );
+
+-- ============================================================
+-- 已建库升级用：补上「日常巡检」分组（重复执行安全）
+-- 只在键不存在时插入，管理员改过的值不会被覆盖
+-- ============================================================
+INSERT INTO `sys_config` (config_group, config_key, config_value, config_label, config_desc, sort_order)
+SELECT * FROM (
+  SELECT 'inspection' AS a, 'allow_self_review_enabled' AS b, '0' AS c, '允许复核本人巡检单' AS d, '开启后，有复核权限的人可以复核自己提交的巡检单（单人值班没人替自己复核时用）；关闭则保持不能复核本人单，1=开启 / 0=关闭，保存后最迟 30 秒生效' AS e, 1 AS f
+) AS seed
+WHERE NOT EXISTS (
+  SELECT 1 FROM `sys_config` s WHERE s.config_group = 'inspection' AND s.config_key = seed.b
+);

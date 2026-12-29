@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zjl.worklog.inspection.mapper.InspectionRecordMapper">
+
+    <resultMap id="RecordMap" type="com.zjl.worklog.inspection.entity.InspectionRecord">
+        <id column="id" property="id"/>
+        <result column="inspect_date" property="inspectDate"/>
+        <result column="user_id" property="userId"/>
+        <result column="user_name" property="userName"/>
+        <result column="status" property="status"/>
+        <result column="abnormal_count" property="abnormalCount"/>
+        <result column="remark" property="remark"/>
+        <result column="reviewer_id" property="reviewerId"/>
+        <result column="reviewer_name" property="reviewerName"/>
+        <result column="review_time" property="reviewTime"/>
+        <result column="deleted" property="deleted"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <resultMap id="ItemMap" type="com.zjl.worklog.inspection.entity.InspectionRecordItem">
+        <id column="id" property="id"/>
+        <result column="record_id" property="recordId"/>
+        <result column="template_item_id" property="templateItemId"/>
+        <result column="group_name" property="groupName"/>
+        <result column="group_sort" property="groupSort"/>
+        <result column="item_name" property="itemName"/>
+        <result column="check_points" property="checkPoints"/>
+        <result column="value_unit" property="valueUnit"/>
+        <result column="item_sort" property="itemSort"/>
+        <result column="result" property="result"/>
+        <result column="value_text" property="valueText"/>
+        <result column="abnormal_desc" property="abnormalDesc"/>
+        <result column="image_urls" property="imageUrls"/>
+        <result column="ticket_id" property="ticketId"/>
+        <result column="ticket_no" property="ticketNo"/>
+        <result column="ticket_status" property="ticketStatus"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <sql id="RecordColumns">
+        id, inspect_date, user_id, user_name, status, abnormal_count, remark,
+        reviewer_id, reviewer_name, review_time, deleted, create_time, update_time
+    </sql>
+
+    <sql id="RecordFilters">
+        AND deleted = 0
+        <if test="dateFrom != null">AND inspect_date &gt;= #{dateFrom}</if>
+        <if test="dateTo != null">AND inspect_date &lt;= #{dateTo}</if>
+        <if test="status != null">AND status = #{status}</if>
+        <if test="userId != null">AND user_id = #{userId}</if>
+        <if test="abnormalOnly != null and abnormalOnly">AND abnormal_count &gt; 0</if>
+    </sql>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(1)
+        FROM inspection_record
+        <where><include refid="RecordFilters"/></where>
+    </select>
+
+    <select id="selectPage" resultMap="RecordMap">
+        SELECT <include refid="RecordColumns"/>
+        FROM inspection_record
+        <where><include refid="RecordFilters"/></where>
+        ORDER BY inspect_date DESC, id DESC
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+
+    <select id="selectById" resultMap="RecordMap">
+        SELECT <include refid="RecordColumns"/>
+        FROM inspection_record
+        WHERE id = #{id} AND deleted = 0
+    </select>
+
+    <select id="selectByDateAndUser" resultMap="RecordMap">
+        SELECT <include refid="RecordColumns"/>
+        FROM inspection_record
+        WHERE inspect_date = #{inspectDate} AND user_id = #{userId} AND deleted = 0
+        LIMIT 1
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO inspection_record (inspect_date, user_id, user_name, status, abnormal_count, remark)
+        VALUES (#{inspectDate}, #{userId}, #{userName}, #{status}, #{abnormalCount}, #{remark})
+    </insert>
+
+    <!-- remark/abnormal_count 是无条件 SET：值没变时 MySQL 默认返回 0 影响行，
+         加 update_time=NOW() 保证真实更新必然影响 1 行，0 行只可能是并发冲突 -->
+    <update id="updateDraft">
+        UPDATE inspection_record
+        SET status = #{status},
+            abnormal_count = #{abnormalCount},
+            remark = #{remark},
+            update_time = NOW()
+        WHERE id = #{id} AND status = 1 AND deleted = 0
+    </update>
+
+    <update id="review">
+        UPDATE inspection_record
+        SET reviewer_id = #{reviewerId},
+            reviewer_name = #{reviewerName},
+            review_time = NOW()
+        WHERE id = #{id} AND status = 2 AND reviewer_id IS NULL AND deleted = 0
+    </update>
+
+    <update id="softDeleteDraft">
+        UPDATE inspection_record
+        SET deleted = 1
+        WHERE id = #{id} AND user_id = #{userId} AND status = 1 AND deleted = 0
+    </update>
+
+    <delete id="deleteItemsByRecordId">
+        DELETE FROM inspection_record_item
+        WHERE record_id = #{recordId}
+    </delete>
+
+    <insert id="insertItems">
+        INSERT INTO inspection_record_item
+            (record_id, template_item_id, group_name, group_sort, item_name, check_points,
+             value_unit, item_sort, result, value_text, abnormal_desc, image_urls)
+        VALUES
+        <foreach collection="list" item="it" separator=",">
+            (#{it.recordId}, #{it.templateItemId}, #{it.groupName}, #{it.groupSort}, #{it.itemName},
+             #{it.checkPoints}, #{it.valueUnit}, #{it.itemSort}, #{it.result}, #{it.valueText},
+             #{it.abnormalDesc}, #{it.imageUrls})
+        </foreach>
+    </insert>
+
+    <!-- 联查工单号/状态供台账展示闭环进度；工单被软删时按未关联展示 -->
+    <sql id="ItemColumns">
+        i.id, i.record_id, i.template_item_id, i.group_name, i.group_sort, i.item_name, i.check_points,
+        i.value_unit, i.item_sort, i.result, i.value_text, i.abnormal_desc, i.image_urls, i.ticket_id,
+        i.create_time, i.update_time, t.ticket_no AS ticket_no, t.status AS ticket_status
+    </sql>
+
+    <sql id="ItemFrom">
+        FROM inspection_record_item i
+        LEFT JOIN service_ticket t ON t.id = i.ticket_id AND t.deleted = 0
+    </sql>
+
+    <select id="selectItemsByRecordId" resultMap="ItemMap">
+        SELECT <include refid="ItemColumns"/>
+        <include refid="ItemFrom"/>
+        WHERE i.record_id = #{recordId}
+        ORDER BY i.group_sort ASC, i.item_sort ASC, i.id ASC
+    </select>
+
+    <select id="selectItemsByRecordIds" resultMap="ItemMap">
+        SELECT <include refid="ItemColumns"/>
+        <include refid="ItemFrom"/>
+        WHERE i.record_id IN
+        <foreach collection="ids" item="rid" open="(" separator="," close=")">#{rid}</foreach>
+        ORDER BY i.record_id ASC, i.group_sort ASC, i.item_sort ASC, i.id ASC
+    </select>
+
+    <select id="selectItemById" resultMap="ItemMap">
+        SELECT <include refid="ItemColumns"/>
+        <include refid="ItemFrom"/>
+        WHERE i.id = #{id}
+    </select>
+
+    <!-- 转工单回填：ticket_id IS NULL 兜底并发，两人同时点转单只有一方成功（另一方事务整体回滚） -->
+    <update id="bindTicket">
+        UPDATE inspection_record_item
+        SET ticket_id = #{ticketId},
+            update_time = NOW()
+        WHERE id = #{itemId} AND record_id = #{recordId} AND result = 2 AND ticket_id IS NULL
+    </update>
+
+</mapper>

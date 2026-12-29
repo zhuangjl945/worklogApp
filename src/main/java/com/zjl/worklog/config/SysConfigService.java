@@ -29,6 +29,8 @@ public class SysConfigService {
     public static final String GROUP_UPLOAD = "upload";
     /** 限流防护 */
     public static final String GROUP_RATE_LIMIT = "rate_limit";
+    /** 日常巡检 */
+    public static final String GROUP_INSPECTION = "inspection";
 
     /** 登录有效期（秒） */
     public static final String KEY_JWT_EXPIRE_SECONDS = "jwt_expire_seconds";
@@ -56,6 +58,8 @@ public class SysConfigService {
     public static final String KEY_LOGIN_FAIL_PER_IP = "login_fail_per_ip";
     /** 登录失败锁定的滑动窗口（秒） */
     public static final String KEY_LOGIN_LOCK_WINDOW_SECONDS = "login_lock_window_seconds";
+    /** 是否允许复核本人提交的巡检单，默认关闭（键名 *_enabled 让参数页自动渲染成开关） */
+    public static final String KEY_INSPECTION_SELF_REVIEW = "allow_self_review_enabled";
 
     /** 快照有效期：30 秒。对以分钟/小时计的限流与时长参数，这个滞后可以忽略 */
     private static final long TTL_MS = 30_000L;
@@ -98,6 +102,15 @@ public class SysConfigService {
     /** 同上，换算成字节，给 policy 的 content-length-range 用 */
     public long maxUploadBytes() {
         return maxUploadFileSizeMb() * 1024L * 1024L;
+    }
+
+    /**
+     * 是否允许复核本人提交的巡检单。取「参数配置 → 日常巡检 → 允许复核本人巡检单」，
+     * 默认 false（保持「不能复核本人单」的原限制）；读不到、值写坏一律按关闭，
+     * 复核约束宁严勿松。
+     */
+    public boolean inspectionAllowSelfReview() {
+        return getBoolean(GROUP_INSPECTION, KEY_INSPECTION_SELF_REVIEW, false);
     }
 
     public String getString(String group, String key, String fallback) {

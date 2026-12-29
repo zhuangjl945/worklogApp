@@ -750,7 +750,9 @@ public class TicketService {
         String keys = null;
         if (images != null && !images.isEmpty()) {
             TicketChannelEntity channel = channelMapper.selectById(ticket.getChannelId());
-            keys = writeJson(normalizeImageKeys(images, channel == null ? "" : channel.getChannelCode()));
+            // 内部单无渠道：回复传图统一落 tickets/internal/，与 toView 下发的 channelCode 一致
+            keys = writeJson(normalizeImageKeys(images,
+                    channel == null ? TicketImageKeys.INTERNAL_CODE : channel.getChannelCode()));
         }
         writeLog(ticket.getId(), 1, cu.getId(), cu.getRealName(), "REPLY", remark, keys, visible ? 1 : 0);
     }
@@ -787,6 +789,88 @@ public class TicketService {
             return ticket.getWorkRecordId();
         }
         return createWorkRecord(ticket, cu);
+    }
+
+    // ------------------------------------------------------------ 内部转单
+
+    /**
+     * 内部建单（无登记渠道）：供巡检异常转工单等内部模块调用。
+     *
+     * <p>不走公开链路的填表凭证/限流/查询密码——操作者是已登录员工，权限由调用方校验；
+     * 内部单 access_token_hash 为 NULL，公开查询链路对它天然不可用。
+     * 受理科室取操作人所属科室，未配置科室时给出可执行的错误。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public ServiceTicketEntity createInternal(String title, String content, String location,
+                                              Integer urgency, List<String> inspectionImageKeys, CurrentUser cu) {
+        if (cu.getDeptId() == null) {
+            throw new BizException(40001, "当前账号未配置所属科室，无法转工单，请联系管理员");
+        }
+        if (!StringUtils.hasText(title) || !StringUtils.hasText(content)) {
+            throw new BizException(40001, "工单标题与内容不能为空");
+        }
+        List<String> keys = normalizeInspectionKeys(inspectionImageKeys);
+
+        ServiceTicketEntity entity = new ServiceTicketEntity();
+        entity.setChannelId(null);
+        entity.setDeptId(cu.getDeptId());
+        entity.setStatus(TicketStatus.PENDING.code());
+        entity.setUrgency(normalizeUrgency(urgency));
+        entity.setTitle(abbreviate(title.trim(), 200));
+        entity.setContent(content.trim());
+        entity.setLocation(trimToNull(location));
+        entity.setContactName(firstNonBlank(cu.getRealName(), cu.getUsername()));
+        entity.setImageUrls(writeJson(keys));
+        entity.setDueTime(LocalDateTime.now().plusMinutes(slaMinutes(entity.getUrgency())));
+        entity.setTicketNo(null);
+        ticketMapper.insert(entity);
+        String ticketNo = noGenerator.format(entity.getId());
+        if (ticketMapper.updateTicketNo(entity.getId(), ticketNo) != 1) {
+            throw new BizException(50001, "转工单失败，请稍后重试");
+        }
+        entity.setTicketNo(ticketNo);
+
+        writeLog(entity.getId(), 1, cu.getId(), entity.getContactName(),
+                "SUBMIT", "内部转单（巡检异常）", entity.getImageUrls(), 0);
+
+        // 与公开提交同一条 AFTER_COMMIT 通知链路；监听方对各字段均判空，内部单无渠道不会出错
+        eventPublisher.publishEvent(new TicketCreatedEvent(
+                entity.getId(), ticketNo, entity.getTitle(),
+                deptName(entity.getBizDeptId()),
+                urgencyLabel(loadUrgencyOptions(), nz(entity.getUrgency())),
+                entity.getLocation(), entity.getContactName(), entity.getDueTime()));
+        return entity;
+    }
+
+    /**
+     * 校验巡检附件 key：必须落在巡检目录下（防把别的对象塞进巡检单借台账读附件），
+     * 去重、每项最多 5 张。巡检保存与内部建单共用这一份口径。
+     */
+    public List<String> normalizeInspectionKeys(List<String> keys) {
+        List<String> result = new ArrayList<>();
+        if (keys == null) {
+            return result;
+        }
+        String prefix = TicketImageKeys.inspectionPrefix(ossDirPrefix);
+        for (String key : keys) {
+            if (!StringUtils.hasText(key)) {
+                continue;
+            }
+            String k = TicketImageKeys.toKey(key);
+            if (k.isEmpty()) {
+                continue;
+            }
+            if (!k.startsWith(prefix)) {
+                throw new BizException(40303, "附件不属于巡检目录，请重新上传");
+            }
+            if (!result.contains(k)) {
+                result.add(k);
+            }
+            if (result.size() > 5) {
+                throw new BizException(40001, "每个巡检项最多上传 5 张图片");
+            }
+        }
+        return result;
     }
 
     // ------------------------------------------------------------ 内部工具
@@ -847,7 +931,7 @@ public class TicketService {
 
     private String buildRecordContent(ServiceTicketEntity ticket) {
         StringBuilder sb = new StringBuilder();
-        sb.append("【手机端问题登记】\n");
+        sb.append(ticket.getChannelId() == null ? "【内部转单】\n" : "【手机端问题登记】\n");
         String bizName = deptName(ticket.getBizDeptId());
         if (StringUtils.hasText(bizName)) {
             sb.append("问题科室：").append(bizName).append('\n');
@@ -870,10 +954,16 @@ public class TicketService {
         TicketView view = TicketView.of(e);
         view.setBizDeptName(deptName(e.getBizDeptId()));
         view.setImages(readJson(e.getImageUrls()));
-        if (withChannelName && e.getChannelId() != null) {
-            TicketChannelEntity channel = channelMapper.selectById(e.getChannelId());
-            view.setChannelName(channel == null ? null : channel.getChannelName());
-            view.setChannelCode(channel == null ? null : channel.getChannelCode());
+        if (withChannelName) {
+            if (e.getChannelId() != null) {
+                TicketChannelEntity channel = channelMapper.selectById(e.getChannelId());
+                view.setChannelName(channel == null ? null : channel.getChannelName());
+                view.setChannelCode(channel == null ? null : channel.getChannelCode());
+            } else {
+                // 内部转单（巡检异常等）：无渠道，回复传图走 tickets/internal/ 目录
+                view.setChannelCode(TicketImageKeys.INTERNAL_CODE);
+                view.setChannelName("内部转单");
+            }
         }
         if (e.getCategoryId() != null && e.getDeptId() != null) {
             WorkCategory category = categoryMapper.selectById(e.getCategoryId(), e.getDeptId());

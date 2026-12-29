@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter, RouterView } from 'vue-router'
-import { HomeFilled, Document, OfficeBuilding, UserFilled, Tickets, Postcard, CollectionTag, FolderOpened, Bell, Setting, DataBoard, Notebook, PieChart, TrendCharts, EditPen, Fold, Expand, Close, Microphone, Mute, Key, Avatar, View as ViewIcon, Lock, Files, Connection, DocumentCopy, Calendar } from '@element-plus/icons-vue'
+import { HomeFilled, Document, OfficeBuilding, UserFilled, Tickets, Postcard, CollectionTag, FolderOpened, Bell, Setting, DataBoard, Notebook, PieChart, TrendCharts, EditPen, Fold, Expand, Close, Microphone, Mute, Key, Avatar, View as ViewIcon, Lock, Files, Connection, DocumentCopy, Calendar, Finished } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { can, clearProfile, ensurePermissions, ensureProfile, roleLabel } from '../utils/auth'
 import { workRecordTransferAccept, workRecordTransferPending, workRecordTransferReject } from '../api/work'
@@ -111,7 +111,10 @@ const menuSections = [
       { path: '/board', label: '看板', icon: ViewIcon },
       { path: '/work-records', label: '工作记录', icon: EditPen },
       // 工单详情归到受理台，保证进入详情后仍能看出当前位置
-      { path: '/tickets', label: '问题受理', icon: Tickets, activePrefixes: ['/tickets/'] }
+      { path: '/tickets', label: '问题受理', icon: Tickets, activePrefixes: ['/tickets/'] },
+      // 日常巡检：入口指向今日填写页，记录页归到同一入口保持高亮；
+      // 前缀不能写 /inspection/，否则系统管理下的模板维护页也会被这里抢先匹配
+      { path: '/inspection/today', label: '日常巡检', icon: Finished, activePrefixes: ['/inspection/records'] }
     ]
   },
   {
@@ -162,6 +165,7 @@ const menuSections = [
           { path: '/users', label: '员工管理', icon: UserFilled, roles: ['ADMIN'], permission: 'user.manage' },
           { path: '/user-roles', label: '人员角色设置', icon: Avatar, roles: ['ADMIN'], permission: 'user.manage' },
           { path: '/work-categories', label: '工作分类维护', icon: CollectionTag, roles: ['DEPT_ADMIN'], permission: 'workCategory.manage' },
+          { path: '/inspection/templates', label: '巡检模板维护', icon: CollectionTag, roles: ['DEPT_ADMIN'], permission: 'inspection.manage' },
           { path: '/ticket-channels', label: '登记渠道维护', icon: Postcard, roles: ['DEPT_ADMIN'], permission: 'ticketChannel.manage' },
           { path: '/sys-configs', label: '参数配置', icon: Setting, roles: ['ADMIN'], permission: 'sysConfig.manage' },
           { path: '/permissions', label: '权限设置', icon: Key, roles: ['ADMIN'], permission: 'permission.manage' },

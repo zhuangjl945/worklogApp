@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Setting, Monitor, Upload, Lock, Cloudy, Timer, Tickets, Promotion, Plus, Delete, RefreshRight, InfoFilled, Document } from '@element-plus/icons-vue'
+import { Setting, Monitor, Upload, Lock, Cloudy, Timer, Tickets, Promotion, Plus, Delete, RefreshRight, InfoFilled, Document, Finished } from '@element-plus/icons-vue'
 import { sysConfigList, sysConfigBatchSave, sysConfigCreate, sysConfigDelete } from '../api/sysConfig'
 
 // ── 状态 ─────────────────────────────────────────────────────
@@ -47,6 +47,8 @@ const groupIcons = {
   // 工单流转：标记完成之后的自动确认等规则，用「推进」图标区别于登记表单
   ticket_flow: Promotion,
   ticket_form: Tickets,
+  // 日常巡检：本人复核开关等巡检规则
+  inspection: Finished,
   logging: Document
 }
 

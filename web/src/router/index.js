@@ -44,6 +44,10 @@ const DbDocListView = () => import('../views/DbDocListView.vue')
 const DbDocDetailView = () => import('../views/DbDocDetailView.vue')
 // 审计日志：仅管理员使用，按需加载不进首屏主包
 const AuditLogView = () => import('../views/AuditLogView.vue')
+// 日常巡检：按需加载，打印/导出依赖 SheetJS，不进首屏主包
+const InspectionTodayView = () => import('../views/InspectionTodayView.vue')
+const InspectionRecordsView = () => import('../views/InspectionRecordsView.vue')
+const InspectionTemplatesView = () => import('../views/InspectionTemplatesView.vue')
 
 const router = createRouter({
   history: createWebHistory(),
@@ -61,6 +65,11 @@ const router = createRouter({
         { path: 'board', name: 'board', component: TaskBoardView },
         // 详情页不在侧边菜单里，标签名靠 meta.label 提供，否则顶部 Tab 会显示成一串路径
         { path: 'tickets/:id', name: 'ticket-detail', component: TicketDetailView, meta: { label: '工单处理' } },
+        // --- 日常巡检：填写/记录全员开放，模板维护收给科室管理员（服务端 inspection.manage 同步收口） ---
+        { path: 'inspection/today', name: 'inspection-today', component: InspectionTodayView },
+        // 记录/模板页不在侧边菜单里，标签名靠 meta.label 提供，否则顶部 Tab 会显示成一串路径
+        { path: 'inspection/records', name: 'inspection-records', component: InspectionRecordsView, meta: { label: '巡检记录' } },
+        { path: 'inspection/templates', name: 'inspection-templates', component: InspectionTemplatesView, meta: { label: '巡检模板维护', roles: ['DEPT_ADMIN'], permission: 'inspection.manage' } },
         { path: 'reports/ticket-satisfaction', name: 'report-ticket-satisfaction', component: TicketSatisfactionReportView },
 
         // --- supplier ---

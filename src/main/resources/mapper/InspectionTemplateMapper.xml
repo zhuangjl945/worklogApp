@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zjl.worklog.inspection.mapper.InspectionTemplateMapper">
+
+    <resultMap id="GroupMap" type="com.zjl.worklog.inspection.entity.InspectionTemplateGroup">
+        <id column="id" property="id"/>
+        <result column="group_name" property="groupName"/>
+        <result column="sort_order" property="sortOrder"/>
+        <result column="enabled" property="enabled"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <resultMap id="ItemMap" type="com.zjl.worklog.inspection.entity.InspectionTemplateItem">
+        <id column="id" property="id"/>
+        <result column="group_id" property="groupId"/>
+        <result column="subgroup_name" property="subgroupName"/>
+        <result column="item_name" property="itemName"/>
+        <result column="check_points" property="checkPoints"/>
+        <result column="value_unit" property="valueUnit"/>
+        <result column="sort_order" property="sortOrder"/>
+        <result column="enabled" property="enabled"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <select id="selectGroups" resultMap="GroupMap">
+        SELECT id, group_name, sort_order, enabled, create_time, update_time
+        FROM inspection_template_group
+        ORDER BY sort_order ASC, id ASC
+    </select>
+
+    <select id="selectGroupById" resultMap="GroupMap">
+        SELECT id, group_name, sort_order, enabled, create_time, update_time
+        FROM inspection_template_group
+        WHERE id = #{id}
+    </select>
+
+    <insert id="insertGroup" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO inspection_template_group (group_name, sort_order, enabled)
+        VALUES (#{groupName}, #{sortOrder}, #{enabled})
+    </insert>
+
+    <update id="updateGroup">
+        UPDATE inspection_template_group
+        <set>
+            <if test="groupName != null">group_name = #{groupName},</if>
+            <if test="sortOrder != null">sort_order = #{sortOrder},</if>
+            <if test="enabled != null">enabled = #{enabled},</if>
+        </set>
+        WHERE id = #{id}
+    </update>
+
+    <select id="selectItems" resultMap="ItemMap">
+        SELECT i.id, i.group_id, i.subgroup_name, i.item_name, i.check_points, i.value_unit, i.sort_order, i.enabled,
+               i.create_time, i.update_time
+        FROM inspection_template_item i
+        <if test="enabledOnly">
+            INNER JOIN inspection_template_group g ON g.id = i.group_id AND g.enabled = 1
+        </if>
+        <where>
+            <if test="groupId != null">AND i.group_id = #{groupId}</if>
+            <if test="enabledOnly">AND i.enabled = 1</if>
+        </where>
+        ORDER BY i.group_id ASC, i.sort_order ASC, i.id ASC
+    </select>
+
+    <select id="selectItemById" resultMap="ItemMap">
+        SELECT id, group_id, subgroup_name, item_name, check_points, value_unit, sort_order, enabled, create_time, update_time
+        FROM inspection_template_item
+        WHERE id = #{id}
+    </select>
+
+    <insert id="insertItem" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO inspection_template_item (group_id, subgroup_name, item_name, check_points, value_unit, sort_order, enabled)
+        VALUES (#{groupId}, #{subgroupName}, #{itemName}, #{checkPoints}, #{valueUnit}, #{sortOrder}, #{enabled})
+    </insert>
+
+    <update id="updateItem">
+        UPDATE inspection_template_item
+        <set>
+            <if test="groupId != null">group_id = #{groupId},</if>
+            <if test="subgroupName != null">subgroup_name = #{subgroupName},</if>
+            <if test="itemName != null">item_name = #{itemName},</if>
+            <if test="checkPoints != null">check_points = #{checkPoints},</if>
+            <if test="valueUnit != null">value_unit = #{valueUnit},</if>
+            <if test="sortOrder != null">sort_order = #{sortOrder},</if>
+            <if test="enabled != null">enabled = #{enabled},</if>
+        </set>
+        WHERE id = #{id}
+    </update>
+
+</mapper>

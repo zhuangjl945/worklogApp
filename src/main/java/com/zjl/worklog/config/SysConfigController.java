@@ -51,6 +51,7 @@ public class SysConfigController {
      *   <li>upload.max_file_size_mb → OssController#policy 的直传大小上限</li>
      *   <li>urgency.* / ticket_flow.* / ticket_form.* → TicketService 的受理时限、自动确认、登记表单必填规则</li>
      *   <li>ticket_notify.* → DingTalkNotifyService 的新工单钉钉推送开关与 Webhook/加签密钥（页面值优先、环境变量兜底；查询掩码显示）</li>
+     *   <li>inspection.* → InspectionRecordController 复核接口的「允许复核本人巡检单」开关</li>
      *   <li>logging.* → LoggingLevelService 立刻改 Logback 级别</li>
      * </ul>
      *
@@ -74,6 +75,7 @@ public class SysConfigController {
             "ticket_flow|*",
             "ticket_form|*",
             "ticket_notify|*",
+            "inspection|*",
             "logging|*"
     );
 
@@ -111,6 +113,7 @@ public class SysConfigController {
         GROUP_LABELS.put("ticket_flow", "工单流转");
         GROUP_LABELS.put("ticket_form", "登记表单");
         GROUP_LABELS.put("ticket_notify", "工单通知");
+        GROUP_LABELS.put("inspection", "日常巡检");
         GROUP_LABELS.put("logging", "日志级别");
     }
 

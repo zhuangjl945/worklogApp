@@ -17,6 +17,7 @@ Spring Boot 3 + Vue 3 的医院信息运维管理平台：日常工作记录与�
 ### 主要能力
 
 - **工作记录**：创建 / 编辑 / 查询 / 删除，处理日志、费用、任务转移与审批；分类可带新建填写模板
+- **日常巡检**：按一级分类和二级检查分组录入巡检项，支持正常 / 异常 / 不适用、实测值、异常说明、现场照片、草稿保存、提交锁定、打印与 Excel 导出；巡检模板支持维护一级分类、二级分组、检查项、检查要点、数值单位、排序和启停状态
 - **任务看板**：按本人 / 本科室 / 全部科室查看任务（后两档受权限点控制）
 - **服务工单**：扫码免登录登记、受理台流转、转工作记录；报修人凭单号 + 查询密码看进度，也可用浏览器设备授权免密码查「我的工单」；完成后可评 1~5 星满意度；新工单可推送钉钉群提醒（默认关闭）
 - **供应商 / 合同**：供应商与联系人、合同生命周期（含长期合同）、付款计划与到期提醒
@@ -138,6 +139,9 @@ mysql -u root -p work_log_system < src/main/resources/db/credential_module.sql
 
 # 个人常用 SQL（新库已含分类与数据库类型列）
 mysql --default-character-set=utf8mb4 -u root -p work_log_system < src/main/resources/db/sql_snippet.sql
+
+# 日常巡检模板、巡检单、巡检明细（正式初始化必须执行）
+mysql --default-character-set=utf8mb4 -u root -p work_log_system < src/main/resources/db/inspection_module.sql
 ```
 
 以下表由应用启动时自动创建（幂等），无需手工执行；对应脚本保留在 `db/` 下供人工审阅与生产变更单使用：
@@ -154,6 +158,8 @@ mysql -u root -p work_log_system < src/main/resources/db/contract_long_term.sql 
 mysql --default-character-set=utf8mb4 -u root -p work_log_system < src/main/resources/db/contract_payment_status_fix.sql  # 付款状态回填并收紧 NOT NULL
 mysql --default-character-set=utf8mb4 -u root -p work_log_system < src/main/resources/db/sql_snippet_catalog.sql          # 常用 SQL 分类 / 数据库类型列（幂等）
 ```
+
+`inspection_module_p2.sql` 是旧版本的巡检附件与异常转工单增量脚本。正式新库直接执行 `inspection_module.sql`，不需要执行 P2 脚本。只有已运行旧版巡检脚本、且缺少 `image_urls` 或工单 `channel_id` 可空定义的历史数据库，才需要单独评估是否补执行。
 
 脚本均无外键，表之间是逻辑关联。
 
@@ -254,8 +260,13 @@ npm run dev
 | 首页 | `/home` | 统计卡（30 天内待办 / 已逾期 / 进行中 / 即将到期合同）、到期台账（合同 + 付款计划 + 到期/逾期工作合并排序）、进行中任务队列、年度工作量与费用图表 |
 | 看板 | `/board` | 按范围看任务；「本科室」「全部科室」分别对应权限点 `board.scopeDept`、`board.scopeAll`。本科室他人记录能否编辑由 `record.editDeptOthers` 决定，删除始终仅本人 |
 | 工作记录 | `/work-records` | 记录 CRUD、分类与状态、处理日志、费用、任务转移。分类可带新建模板 |
+| 日常巡检 | `/inspection/today` | 按一级分类切换二级检查分组；中间集中展示当前分组的全部检查项，支持正常 / 异常 / 不适用、实测值、异常说明和现场照片；可保存草稿、提交锁定，提交后支持打印和导出 Excel |
+| 巡检记录 | `/inspection/records` | 分页查询个人与授权范围内的巡检记录，按日期、状态等条件筛选，查看巡检快照、异常项和附件 |
+| 巡检模板维护 | `/inspection/templates` | 维护一级分类、二级检查分组、检查项、巡检要点、数值单位、排序和启停状态；需要 `inspection.manage` |
 | 问题受理 | `/tickets` | 待办、派单、回复、完成、退回、归档；可转工作记录 |
 | 工单处理 | `/tickets/:id` | 详情（不进侧栏） |
+
+**日常巡检使用流程**：模板管理员先在「巡检模板维护」中创建一级分类和二级检查分组，再把检查项归入对应分组。巡检人员进入「日常巡检」后选择分类和分组，在中间区域逐项选择结果并填写实测值；选择「异常」必须填写异常说明，可上传最多 5 张现场照片，也支持在异常说明框粘贴截图。草稿可以反复保存，提交前会检查所有项目是否填写，提交后内容锁定。已提交记录按提交时的分类、分组、检查项和结果快照展示，不受后续模板修改影响。提交记录支持打印和 Excel 导出，异常项目可在记录详情中查看附件。
 
 ### 服务工单（手机端）
 
@@ -380,6 +391,7 @@ npm run dev
 | `board.scopeAll` | ADMIN | 「全部科室」 |
 | `report.deptCross` | ADMIN | 报表跨科室（工作量与满意度） |
 | `record.editDeptOthers` | DEPT_ADMIN | 编辑本科室他人记录 |
+| `inspection.manage` | DEPT_ADMIN | 日常巡检模板的一级分类、二级分组和检查项维护 |
 
 操作日志门槛固定 ADMIN，**不参与配置**，不允许被调低。
 
@@ -408,6 +420,7 @@ worklog/
 │   ├── credential/                    # 凭据保管库、AES-256-GCM 加密
 │   ├── dbdoc/                         # 数据库文档：DDL 解析、Excel 数据字典、三级目录、增量合并、版本留痕
 │   ├── dept/                          # 科室
+│   ├── inspection/                    # 日常巡检模板、巡检单、异常附件与记录查询
 │   ├── oss/                           # OSS 直传、签名 URL、访客 policy、上传登记与删除门槛
 │   ├── security/                      # JWT、角色、权限、CORS、SPA 兜底、口令迁移
 │   ├── sqlsnippet/                    # 个人常用 SQL（按 created_by 收口）

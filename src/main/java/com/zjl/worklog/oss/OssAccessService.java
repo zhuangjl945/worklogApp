@@ -159,6 +159,15 @@ public class OssAccessService {
                     }
                 }, likes);
 
+        // 巡检附件：共享值班台账语义（巡检单全员可查），被未删巡检单引用即全员可读
+        jdbcTemplate.query(
+                "SELECT i.image_urls AS image_urls FROM inspection_record_item i "
+                        + "JOIN inspection_record r ON r.id = i.record_id AND r.deleted = 0 "
+                        + "WHERE (" + orLike("i.image_urls", likes.length) + ")",
+                rs -> {
+                    markContained(pending, readable, rs.getString("image_urls"));
+                }, likes);
+
         // 无任何业务引用时，回落到上传登记表：只有上传者本人可读
         try {
             String in = String.join(",", Collections.nCopies(pending.size(), "?"));

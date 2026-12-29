@@ -90,8 +90,12 @@ public class OssDeleteService {
                 "SELECT (SELECT COUNT(1) FROM work_record WHERE deleted = 0 AND image_urls LIKE ?) "
                         + "+ (SELECT COUNT(1) FROM contract_main WHERE deleted = 0 AND contract_file_url LIKE ?) "
                         + "+ (SELECT COUNT(1) FROM service_ticket WHERE deleted = 0 AND image_urls LIKE ?) "
-                        + "+ (SELECT COUNT(1) FROM service_ticket_log WHERE image_urls LIKE ?)",
-                Long.class, like, like, like, like);
+                        + "+ (SELECT COUNT(1) FROM service_ticket_log WHERE image_urls LIKE ?) "
+                        // 巡检附件：明细行随草稿重存物理删除，软删的巡检单不再算引用
+                        + "+ (SELECT COUNT(1) FROM inspection_record_item i "
+                        + "     JOIN inspection_record r ON r.id = i.record_id AND r.deleted = 0 "
+                        + "     WHERE i.image_urls LIKE ?)",
+                Long.class, like, like, like, like, like);
         return total == null ? 0L : total;
     }
 

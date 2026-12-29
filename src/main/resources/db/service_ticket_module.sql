@@ -34,7 +34,7 @@ CREATE TABLE service_ticket (
   -- 单号 = ST + (100000 + 自增 ID)，形如 ST100001。列允许为空只为服务「先插入拿 ID、再同事务回填」这一步，
   -- 事务里不会有第三条代码看到空单号；uk_ticket_no 依然是唯一约束，只是 MySQL 下多个 NULL 不算冲突
   ticket_no VARCHAR(24) NULL COMMENT '对外单号 ST+流水号（ST100001 起），报修人凭此 + 查询密码查进度',
-  channel_id BIGINT NOT NULL COMMENT '来源渠道（逻辑关联 ticket_channel.id）',
+  channel_id BIGINT NULL COMMENT '来源渠道（逻辑关联 ticket_channel.id）；内部转单（如巡检异常）无渠道，为 NULL',
   dept_id BIGINT NOT NULL COMMENT '受理科室ID（冗余自渠道，查询与权限边界用）',
   biz_dept_id BIGINT COMMENT '问题所在科室（冗余自渠道，转工作记录业务科室）',
   category_id BIGINT COMMENT '问题类型（work_category.id，必须属于受理科室）',
