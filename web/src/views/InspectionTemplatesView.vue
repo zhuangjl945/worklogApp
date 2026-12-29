@@ -131,7 +131,7 @@ async function saveItem() {
 
 async function toggleItem(row) {
   try {
-    await inspectionItemUpdate(row.id, { groupId: row.groupId, itemName: row.itemName, enabled: row.enabled === 1 ? 0 : 1 })
+    await inspectionItemUpdate(row.id, { groupId: row.groupId, subgroupName: row.subgroupName || '其他检查', itemName: row.itemName, enabled: row.enabled === 1 ? 0 : 1 })
     ElMessage.success('操作成功')
     await load()
   } catch (e) {

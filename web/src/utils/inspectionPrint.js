@@ -15,20 +15,14 @@ export function resultText(v) {
   return RESULT_TEXT[v] || '未填'
 }
 
-// 与后端 TicketStatus 枚举同口径；巡检明细联查只带数值状态，文案在前端映射
+// Excel 导出仍复用工单状态文案，打印表本身不展示关联工单列。
 const TICKET_STATUS_TEXT = { 0: '待受理', 10: '处理中', 20: '待确认', 30: '已完成', 40: '已关闭', 50: '已驳回' }
 
 export function ticketStatusText(v) {
   return TICKET_STATUS_TEXT[v] || ''
 }
 
-/** 关联工单单元格：工单号（状态），未转单为空 */
-function ticketCell(it) {
-  if (!it.ticketNo) return ''
-  const st = ticketStatusText(it.ticketStatus)
-  return esc(it.ticketNo) + (st ? `（${st}）` : '')
-}
-
+// 与后端 TicketStatus 枚举同口径；巡检明细联查只带数值状态，文案在前端映射
 function esc(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;')
@@ -42,7 +36,7 @@ function fmtTime(s) {
 }
 
 const DOC_CSS =
-  '@page{size:A4 portrait;margin:14mm 12mm}' +
+  '@page{size:A4 portrait;margin:8mm 7mm}' +
   'html,body{margin:0;padding:0;background:#fff;color:#000;' +
   'font-family:"SimSun","Songti SC","Microsoft YaHei",serif;font-size:10.5pt}' +
   /* 一单一节：单与单之间强制分页，单内允许自然跨页 */
@@ -52,13 +46,15 @@ const DOC_CSS =
   '.meta{display:flex;flex-wrap:wrap;gap:2mm 8mm;font-size:10pt;margin-bottom:3mm}' +
   '.meta b{font-weight:700}' +
   'table{width:100%;border-collapse:collapse;table-layout:fixed}' +
-  'th,td{border:0.35mm solid #000;padding:1.6mm 2mm;font-size:9.5pt;vertical-align:top;' +
+  'th,td{border:0.35mm solid #000;padding:1.2mm 1.6mm;font-size:9pt;vertical-align:top;' +
   'word-break:break-all;line-height:1.45}' +
   'thead{display:table-header-group}' +
   'th{background:#f0f0f0;text-align:center;font-weight:700}' +
   /* 分组行跨页时不拆散 */
   'tr{page-break-inside:avoid;break-inside:avoid}' +
   '.grp td{background:#e8e8e8;font-weight:700;font-size:10pt}' +
+  '.item-cell{font-size:8.5pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+  '.value-cell{white-space:nowrap;font-size:9pt}' +
   '.c{text-align:center}' +
   '.abn{font-weight:700}' +
   '.rmk{margin-top:3mm;font-size:10pt}' +
@@ -90,7 +86,7 @@ export function inspectionSheetMarkup(detail) {
   let rows = ''
   let seq = 0
   for (const g of groups) {
-    rows += `<tr class="grp"><td colspan="7">${esc(g)}</td></tr>`
+    rows += `<tr class="grp"><td colspan="6">${esc(g)}</td></tr>`
     for (const it of byGroup.get(g)) {
       seq += 1
       const abnormal = it.result === 2
@@ -100,12 +96,11 @@ export function inspectionSheetMarkup(detail) {
       rows +=
         '<tr>' +
         `<td class="c">${seq}</td>` +
-        `<td>${esc(it.itemName)}</td>` +
+        `<td class="item-cell" title="${esc(it.itemName)}">${esc(it.itemName)}</td>` +
         `<td>${esc(it.checkPoints || '')}</td>` +
         `<td class="c${abnormal ? ' abn' : ''}">${esc(resultText(it.result))}</td>` +
-        `<td class="c">${valueCell}</td>` +
+        `<td class="c value-cell">${valueCell}</td>` +
         `<td>${esc(it.abnormalDesc || '')}</td>` +
-        `<td class="c">${ticketCell(it)}</td>` +
         '</tr>'
     }
   }
@@ -126,9 +121,9 @@ export function inspectionSheetMarkup(detail) {
     `<span><b>复核：</b>${reviewText}</span>` +
     '</div>' +
     '<table>' +
-    '<colgroup><col style="width:7%"><col style="width:20%"><col style="width:30%">' +
-    '<col style="width:9%"><col style="width:11%"><col style="width:13%"><col style="width:10%"></colgroup>' +
-    '<thead><tr><th>序号</th><th>巡检项</th><th>巡检要点</th><th>结果</th><th>实测值</th><th>异常说明</th><th>关联工单</th></tr></thead>' +
+    '<colgroup><col style="width:6%"><col style="width:16%"><col style="width:37%">' +
+    '<col style="width:9%"><col style="width:16%"><col style="width:16%"></colgroup>' +
+    '<thead><tr><th>序号</th><th>巡检项</th><th>巡检要点</th><th>结果</th><th>实测值</th><th>异常说明</th></tr></thead>' +
     `<tbody>${rows}</tbody>` +
     '</table>' +
     (r.remark ? `<div class="rmk"><b>备注：</b>${esc(r.remark)}</div>` : '') +

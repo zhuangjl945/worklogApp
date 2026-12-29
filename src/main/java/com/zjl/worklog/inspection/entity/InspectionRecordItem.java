@@ -10,6 +10,7 @@ public class InspectionRecordItem {
     private Long recordId;
     private Long templateItemId;
     private String groupName;
+    private String subgroupName;
     private Integer groupSort;
     private String itemName;
     private String checkPoints;

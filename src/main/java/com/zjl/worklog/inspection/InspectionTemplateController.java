@@ -117,7 +117,7 @@ public class InspectionTemplateController {
         InspectionTemplateItem entity = new InspectionTemplateItem();
         entity.setId(id);
         entity.setGroupId(req.getGroupId());
-        entity.setSubgroupName(normalizeSubgroup(req.getSubgroupName()));
+        entity.setSubgroupName(req.getSubgroupName() == null ? null : normalizeSubgroup(req.getSubgroupName()));
         entity.setItemName(req.getItemName() == null ? null : req.getItemName().trim());
         entity.setCheckPoints(req.getCheckPoints());
         entity.setValueUnit(req.getValueUnit());

@@ -35,10 +35,12 @@ const submittedGroups = computed(() => {
   const out = []
   const map = new Map()
   for (const item of todayRecord.value?.items || []) {
-    const key = item.groupName || '其他'
+    const groupName = item.groupName || '其他'
+    const subgroupName = item.subgroupName || '其他检查'
+    const key = `${groupName} / ${subgroupName}`
     if (!map.has(key)) {
       map.set(key, [])
-      out.push({ groupName: key, items: map.get(key) })
+      out.push({ groupName, subgroupName, items: map.get(key) })
     }
     map.get(key).push(item)
   }
@@ -251,6 +253,18 @@ function selectSubgroup(name) {
 function rememberTarget(item) {
   lastAbnormalTplId.value = formItems[item.id].result === 2 ? item.id : null
 }
+function onResultChange(item, result) {
+  rememberTarget(item)
+  if (result === 2) return
+  const slot = formItems[item.id]
+  if (!slot) return
+  const keys = [...slot.imageKeys]
+  slot.imageKeys = []
+  slot.abnormalDesc = ''
+  for (const key of keys) {
+    if (!savedKeys.value.has(key)) tryDeleteOssObject(key)
+  }
+}
 function locateItem(group, item) {
   selectGroup(group.id)
   selectSubgroup(activeSubgroups.value.find(bucket => bucket.items.includes(item))?.name)
@@ -287,7 +301,7 @@ onUnmounted(() => window.removeEventListener('paste', onPagePaste))
       <el-alert v-else class="submitted-alert" type="success" :closable="false" show-icon title="今日巡检已提交，内容已锁定。如需补充说明，请联系复核人。" />
 
       <template v-if="submitted">
-        <section v-for="group in submittedGroups" :key="group.groupName" class="group-card read-only-card"><div class="group-heading"><div><span class="group-kicker">检查分组</span><h2>{{ group.groupName }}</h2></div><span class="group-count">{{ group.items.length }} 项</span></div><el-table :data="group.items" class="inspection-table" size="small"><el-table-column prop="itemName" label="巡检项" min-width="180" /><el-table-column prop="checkPoints" label="巡检要点" min-width="260" show-overflow-tooltip /><el-table-column label="结果" width="100" align="center"><template #default="{ row }"><el-tag v-if="row.result === 2" type="danger">异常</el-tag><el-tag v-else-if="row.result === 3" type="info">不适用</el-tag><el-tag v-else type="success">正常</el-tag></template></el-table-column><el-table-column label="实测值" width="120" align="center"><template #default="{ row }">{{ row.valueText ? row.valueText + (row.valueUnit ? ` ${row.valueUnit}` : '') : '—' }}</template></el-table-column><el-table-column prop="abnormalDesc" label="异常说明" min-width="180" show-overflow-tooltip /><el-table-column label="附件" width="130" align="center"><template #default="{ row }"><div v-if="itemImages(row).length" class="attach-thumbs"><el-image v-for="(u, i) in itemImages(row)" :key="u" :src="signedUrl(u)" :preview-src-list="signedList(itemImages(row))" :initial-index="i" preview-teleported fit="cover" class="thumb-img" /></div><span v-else>—</span></template></el-table-column></el-table></section>
+        <section v-for="group in submittedGroups" :key="group.groupName + group.subgroupName" class="group-card read-only-card"><div class="group-heading"><div><span class="group-kicker">{{ group.groupName }} / 检查分组</span><h2>{{ group.subgroupName }}</h2></div><span class="group-count">{{ group.items.length }} 项</span></div><el-table :data="group.items" class="inspection-table" size="small"><el-table-column prop="itemName" label="巡检项" min-width="180" /><el-table-column prop="checkPoints" label="巡检要点" min-width="260" show-overflow-tooltip /><el-table-column label="结果" width="100" align="center"><template #default="{ row }"><el-tag v-if="row.result === 2" type="danger">异常</el-tag><el-tag v-else-if="row.result === 3" type="info">不适用</el-tag><el-tag v-else type="success">正常</el-tag></template></el-table-column><el-table-column label="实测值" width="120" align="center"><template #default="{ row }">{{ row.valueText ? row.valueText + (row.valueUnit ? ` ${row.valueUnit}` : '') : '—' }}</template></el-table-column><el-table-column prop="abnormalDesc" label="异常说明" min-width="180" show-overflow-tooltip /><el-table-column label="附件" width="130" align="center"><template #default="{ row }"><div v-if="itemImages(row).length" class="attach-thumbs"><el-image v-for="(u, i) in itemImages(row)" :key="u" :src="signedUrl(u)" :preview-src-list="signedList(itemImages(row))" :initial-index="i" preview-teleported fit="cover" class="thumb-img" /></div><span v-else>—</span></template></el-table-column></el-table></section>
         <section v-if="todayRecord?.record?.remark" class="remark-card"><span>整单备注</span><p>{{ todayRecord.record.remark }}</p></section>
       </template>
 
@@ -325,7 +339,7 @@ onUnmounted(() => window.removeEventListener('paste', onPagePaste))
                   <small v-if="item.checkPoints">{{ item.checkPoints }}</small>
                 </div>
                 <el-radio-group v-model="formItems[item.id].result" :aria-label="item.itemName + '检查结果'"
-                  class="result-picker" @change="rememberTarget(item)">
+                  class="result-picker" @change="onResultChange(item, $event)">
                   <el-radio-button :value="1"><el-icon><CircleCheck /></el-icon>正常</el-radio-button>
                   <el-radio-button :value="2"><el-icon><Warning /></el-icon>异常</el-radio-button>
                   <el-radio-button :value="3">不适用</el-radio-button>
@@ -438,3 +452,4 @@ onUnmounted(() => window.removeEventListener('paste', onPagePaste))
   .subgroup-choice { flex: none; width: auto; white-space: nowrap; }
 }
 </style>
+

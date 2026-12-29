@@ -23,6 +23,7 @@
         <result column="record_id" property="recordId"/>
         <result column="template_item_id" property="templateItemId"/>
         <result column="group_name" property="groupName"/>
+        <result column="subgroup_name" property="subgroupName"/>
         <result column="group_sort" property="groupSort"/>
         <result column="item_name" property="itemName"/>
         <result column="check_points" property="checkPoints"/>
@@ -117,11 +118,11 @@
 
     <insert id="insertItems">
         INSERT INTO inspection_record_item
-            (record_id, template_item_id, group_name, group_sort, item_name, check_points,
+            (record_id, template_item_id, group_name, subgroup_name, group_sort, item_name, check_points,
              value_unit, item_sort, result, value_text, abnormal_desc, image_urls)
         VALUES
         <foreach collection="list" item="it" separator=",">
-            (#{it.recordId}, #{it.templateItemId}, #{it.groupName}, #{it.groupSort}, #{it.itemName},
+            (#{it.recordId}, #{it.templateItemId}, #{it.groupName}, #{it.subgroupName}, #{it.groupSort}, #{it.itemName},
              #{it.checkPoints}, #{it.valueUnit}, #{it.itemSort}, #{it.result}, #{it.valueText},
              #{it.abnormalDesc}, #{it.imageUrls})
         </foreach>
@@ -129,7 +130,7 @@
 
     <!-- 联查工单号/状态供台账展示闭环进度；工单被软删时按未关联展示 -->
     <sql id="ItemColumns">
-        i.id, i.record_id, i.template_item_id, i.group_name, i.group_sort, i.item_name, i.check_points,
+        i.id, i.record_id, i.template_item_id, i.group_name, i.subgroup_name, i.group_sort, i.item_name, i.check_points,
         i.value_unit, i.item_sort, i.result, i.value_text, i.abnormal_desc, i.image_urls, i.ticket_id,
         i.create_time, i.update_time, t.ticket_no AS ticket_no, t.status AS ticket_status
     </sql>

@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS inspection_record_item (
   record_id BIGINT NOT NULL COMMENT '巡检单ID（逻辑关联 → inspection_record.id）',
   template_item_id BIGINT NOT NULL COMMENT '模板项ID（逻辑关联，追溯用）',
   group_name VARCHAR(50) NOT NULL COMMENT '分组名称快照',
+  subgroup_name VARCHAR(50) NOT NULL DEFAULT '其他检查' COMMENT '二级检查分组名称快照',
   group_sort INT NOT NULL DEFAULT 0 COMMENT '分组排序快照',
   item_name VARCHAR(100) NOT NULL COMMENT '巡检项名称快照',
   check_points VARCHAR(500) COMMENT '巡检要点快照',

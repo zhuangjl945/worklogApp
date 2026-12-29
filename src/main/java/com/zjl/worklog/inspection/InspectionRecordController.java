@@ -150,6 +150,7 @@ public class InspectionRecordController {
             InspectionRecordItem item = new InspectionRecordItem();
             item.setTemplateItemId(tpl.getId());
             item.setGroupName(group == null ? "" : group.getGroupName());
+            item.setSubgroupName(tpl.getSubgroupName() == null ? "其他检查" : tpl.getSubgroupName());
             item.setGroupSort(group == null || group.getSortOrder() == null ? 0 : group.getSortOrder());
             item.setItemName(tpl.getItemName());
             item.setCheckPoints(tpl.getCheckPoints());
