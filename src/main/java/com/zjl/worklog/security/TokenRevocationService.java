@@ -1,6 +1,9 @@
 package com.zjl.worklog.security;
 
+import com.zjl.worklog.user.mapper.LoginGrantMapper;
 import io.jsonwebtoken.Claims;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -27,6 +30,14 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class TokenRevocationService {
 
+    private static final Logger log = LoggerFactory.getLogger(TokenRevocationService.class);
+
+    private final LoginGrantMapper loginGrantMapper;
+
+    public TokenRevocationService(LoginGrantMapper loginGrantMapper) {
+        this.loginGrantMapper = loginGrantMapper;
+    }
+
     /** SHA-256(token) → token 过期时间戳（毫秒）；不落原文，日志/堆转储里拿不到可用凭证 */
     private final ConcurrentHashMap<String, Long> revokedTokens = new ConcurrentHashMap<>();
 
@@ -50,6 +61,13 @@ public class TokenRevocationService {
         }
         purgeIfDue();
         userNotBefore.merge(userId, System.currentTimeMillis(), Math::max);
+        // 保持登录凭证同批作废：只吊销内存里的 token，长效 Cookie 一续期就把强制下线绕过去了。
+        // 删库失败只记日志不阻断管理动作（内存界仍然生效，且 refresh 会再校验账号状态）。
+        try {
+            loginGrantMapper.deleteByUserId(userId);
+        } catch (Exception e) {
+            log.warn("作废用户 {} 的保持登录凭证失败：{}", userId, e.getMessage());
+        }
     }
 
     /** 过滤器每次认证时调用：命中任一层吊销即拒绝 */

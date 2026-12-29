@@ -63,6 +63,7 @@ class SysConfigControllerTest {
         assertTrue(SysConfigController.isRuntimeEffective("rate_limit", "login_fail_per_ip"));
         assertTrue(SysConfigController.isRuntimeEffective("rate_limit", "login_lock_window_seconds"));
         assertTrue(SysConfigController.isRuntimeEffective("system", "jwt_expire_seconds"));
+        assertTrue(SysConfigController.isRuntimeEffective("system", "remember_me_days"));
         assertTrue(SysConfigController.isRuntimeEffective("upload", "max_file_size_mb"));
         // 整组放行：紧急程度/工单流转/登记表单都是动态键
         assertTrue(SysConfigController.isRuntimeEffective("urgency", "anything_new"));

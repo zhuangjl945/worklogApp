@@ -20,6 +20,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -173,6 +174,40 @@ class DingTalkNotifyServiceTest {
         ReflectionTestUtils.setField(blank, "secret", "SECfromEnv");
         assertEquals(WEBHOOK, blank.effectiveWebhook());
         assertEquals("SECfromEnv", blank.effectiveSecret());
+    }
+
+    @Test
+    @DisplayName("处理页链接：http(s) 地址拼 /m/handle/{id}，末尾斜杠归一；未配或非 http 协议一律不出链接")
+    void handleUrlRules() {
+        assertEquals("https://ops.example.com/m/handle/42",
+                DingTalkNotifyService.handleUrl("https://ops.example.com", 42L));
+        assertEquals("https://ops.example.com/m/handle/42",
+                DingTalkNotifyService.handleUrl("https://ops.example.com///", 42L));
+        assertEquals("http://192.168.1.10:8080/m/handle/1",
+                DingTalkNotifyService.handleUrl(" http://192.168.1.10:8080/ ", 1L));
+        assertNull(DingTalkNotifyService.handleUrl("", 42L));
+        assertNull(DingTalkNotifyService.handleUrl(null, 42L));
+        assertNull(DingTalkNotifyService.handleUrl("ftp://ops.example.com", 42L));
+        assertNull(DingTalkNotifyService.handleUrl("ops.example.com", 42L));
+        assertNull(DingTalkNotifyService.handleUrl("https://ops.example.com", null));
+    }
+
+    @Test
+    @DisplayName("配了系统访问地址：消息附手机处理页直达链接；没配则维持纯文字提示")
+    @SuppressWarnings("unchecked")
+    void markdownCarriesHandleLinkOnlyWhenBaseUrlConfigured() {
+        DingTalkNotifyService withBase = new DingTalkNotifyService(
+                new SysConfigService(stubMapper(true,
+                        configRow(DingTalkNotifyService.KEY_BASE_URL, "https://ops.example.com/"))),
+                new ObjectMapper());
+        String text = (String) ((Map<String, Object>) withBase.buildMarkdown(event()).get("markdown")).get("text");
+        assertTrue(text.contains("https://ops.example.com/m/handle/1"));
+        assertTrue(text.contains("点此处理该工单"));
+
+        DingTalkNotifyService noBase = service(WEBHOOK, "", "", true);
+        String plain = (String) ((Map<String, Object>) noBase.buildMarkdown(event()).get("markdown")).get("text");
+        assertFalse(plain.contains("/m/handle/"));
+        assertTrue(plain.contains("请到管理端「问题受理台」处理"));
     }
 
     @Test

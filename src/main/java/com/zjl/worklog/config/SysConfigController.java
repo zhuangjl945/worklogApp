@@ -47,6 +47,7 @@ public class SysConfigController {
      *   <li>rate_limit.ip_count / channel_qpm / phone_hour → TicketService 的提交限流</li>
      *   <li>rate_limit.login_* → LoginGuard 的登录限速与失败锁定</li>
      *   <li>system.jwt_expire_seconds → JwtTokenService 签发时读取（只允许缩短）</li>
+     *   <li>system.remember_me_days → RememberMeService 的保持登录 Cookie 有效期（1~90 天）</li>
      *   <li>upload.max_file_size_mb → OssController#policy 的直传大小上限</li>
      *   <li>urgency.* / ticket_flow.* / ticket_form.* → TicketService 的受理时限、自动确认、登记表单必填规则</li>
      *   <li>ticket_notify.* → DingTalkNotifyService 的新工单钉钉推送开关与 Webhook/加签密钥（页面值优先、环境变量兜底；查询掩码显示）</li>
@@ -67,6 +68,7 @@ public class SysConfigController {
             "rate_limit|login_fail_per_ip",
             "rate_limit|login_lock_window_seconds",
             "system|jwt_expire_seconds",
+            "system|remember_me_days",
             "upload|max_file_size_mb",
             "urgency|*",
             "ticket_flow|*",

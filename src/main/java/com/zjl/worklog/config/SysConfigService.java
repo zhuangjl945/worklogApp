@@ -32,6 +32,8 @@ public class SysConfigService {
 
     /** 登录有效期（秒） */
     public static final String KEY_JWT_EXPIRE_SECONDS = "jwt_expire_seconds";
+    /** 保持登录天数（Remember-Me Cookie 有效期），默认 30，钳制 1~90 */
+    public static final String KEY_REMEMBER_ME_DAYS = "remember_me_days";
     /** 审计日志（操作/登录）保留天数；不在参数页展示，插库即生效，默认 180 */
     public static final String KEY_AUDIT_RETAIN_DAYS = "audit_retain_days";
     /** OSS 直传单文件大小上限（MB） */

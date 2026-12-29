@@ -6,7 +6,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { can, clearProfile, ensurePermissions, ensureProfile, roleLabel } from '../utils/auth'
 import { workRecordTransferAccept, workRecordTransferPending, workRecordTransferReject } from '../api/work'
 import { ticketPendingCount } from '../api/ticket'
-import { changePassword } from '../api/auth'
+import { changePassword, logout as logoutApi } from '../api/auth'
 import {
   announceText,
   bindSpeechKeepAlive,
@@ -455,8 +455,15 @@ async function rejectTransfer(row) {
   }
 }
 
-function logout() {
+async function logout() {
   stopTicketAlert()
+  // 先让服务端吊销 token 并作废保持登录 Cookie，否则清完本地一刷新又自动登回来。
+  // 网络失败也照样清本地退出，不能把用户困在登录态里
+  try {
+    await logoutApi()
+  } catch {
+    // 忽略：登出接口幂等，失败不阻断本地清理
+  }
   sessionStorage.removeItem('access_token')
   // 清掉共享档案，否则换账号登录时可能短暂沿用上一个用户的角色菜单
   clearProfile()

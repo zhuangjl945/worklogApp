@@ -18,10 +18,15 @@ function notifyForbidden(msg) {
   ElMessage.error(msg)
 }
 
+/** 不带 Token 的认证接口（登录/验证码/续期）；续期靠 HttpOnly Cookie，带旧 token 反而多余 */
+const NO_TOKEN_URLS = new Set(['/auth/login', '/auth/captcha', '/auth/refresh'])
+
+function isNoTokenUrl(url) {
+  return NO_TOKEN_URLS.has(url) || NO_TOKEN_URLS.has(`/${url}`)
+}
+
 http.interceptors.request.use((config) => {
-  // 登录接口不携带 Token
-  if (config.url === '/auth/login' || config.url === 'auth/login'
-      || config.url === '/auth/captcha' || config.url === 'auth/captcha') {
+  if (isNoTokenUrl(config.url)) {
     return config
   }
   const auth = sessionStorage.getItem('access_token')
@@ -32,8 +37,38 @@ http.interceptors.request.use((config) => {
   return config
 })
 
+/**
+ * 保持登录：401 时先凭长效 Cookie 静默换新 token 再重放原请求，用户无感。
+ * 并发 401 共享同一次续期（单飞），避免列表页多请求同时过期时打出一排 refresh。
+ * 续期失败才清 token 跳登录页。
+ */
+let refreshing = null
+
+export function tryRefresh() {
+  if (!refreshing) {
+    refreshing = http.post('/auth/refresh')
+      .then((body) => {
+        const data = body?.data
+        if (!data?.token) throw new Error('续期失败')
+        sessionStorage.setItem('access_token', `${data.tokenType || 'Bearer'} ${data.token}`)
+        return true
+      })
+      .catch(() => false)
+      .finally(() => { refreshing = null })
+  }
+  return refreshing
+}
+
+function gotoLogin() {
+  sessionStorage.removeItem('access_token')
+  if (!location.pathname.startsWith('/login')) {
+    const redirect = encodeURIComponent(location.pathname + location.search)
+    window.location.href = `/login?redirect=${redirect}`
+  }
+}
+
 http.interceptors.response.use(
-  (resp) => {
+  async (resp) => {
     const body = resp.data ?? {}
     if (typeof body.code !== 'number') {
       return resp
@@ -44,10 +79,19 @@ http.interceptors.response.use(
     }
 
     if (body.code === 401) {
-      sessionStorage.removeItem('access_token')
-      if (!location.pathname.startsWith('/login')) {
-        const redirect = encodeURIComponent(location.pathname + location.search)
-        window.location.href = `/login?redirect=${redirect}`
+      const config = resp.config || {}
+      // 续期接口自身 401 = Cookie 也失效；已重放过的请求不再续期，防死循环
+      if (!isNoTokenUrl(config.url) && !config._retried) {
+        const ok = await tryRefresh()
+        if (ok) {
+          config._retried = true
+          config.headers = config.headers ?? {}
+          config.headers.Authorization = sessionStorage.getItem('access_token')
+          return http.request(config)
+        }
+      }
+      if (!isNoTokenUrl(config.url)) {
+        gotoLogin()
       }
     }
 

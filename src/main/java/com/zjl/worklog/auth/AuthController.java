@@ -16,6 +16,7 @@ import com.zjl.worklog.security.UserContext;
 import com.zjl.worklog.user.entity.UserEntity;
 import com.zjl.worklog.user.mapper.UserMapper;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -34,6 +35,7 @@ public class AuthController {
     private final LoginCaptchaService captchaService;
     private final AuditService auditService;
     private final TokenRevocationService tokenRevocationService;
+    private final RememberMeService rememberMeService;
 
     public AuthController(UserMapper userMapper,
                           PasswordService passwordService,
@@ -41,7 +43,8 @@ public class AuthController {
                           LoginGuard loginGuard,
                           LoginCaptchaService captchaService,
                           AuditService auditService,
-                          TokenRevocationService tokenRevocationService) {
+                          TokenRevocationService tokenRevocationService,
+                          RememberMeService rememberMeService) {
         this.userMapper = userMapper;
         this.passwordService = passwordService;
         this.tokenService = tokenService;
@@ -49,6 +52,7 @@ public class AuthController {
         this.captchaService = captchaService;
         this.auditService = auditService;
         this.tokenRevocationService = tokenRevocationService;
+        this.rememberMeService = rememberMeService;
     }
     @GetMapping("/captcha")
     public ApiResponse<CaptchaResponse> captcha() {
@@ -57,7 +61,9 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public ApiResponse<LoginResponse> login(@Valid @RequestBody LoginRequest req, HttpServletRequest request) {
+    public ApiResponse<LoginResponse> login(@Valid @RequestBody LoginRequest req,
+                                            HttpServletRequest request,
+                                            HttpServletResponse response) {
         String ip = clientIp(request);
         String ua = request.getHeader("User-Agent");
         // 登录成败都要留痕：失败原因直接存业务提示，排查撞库/锁定不用再翻应用日志
@@ -91,6 +97,14 @@ public class AuthController {
                     role.name(), role.getLabel(), false
             );
 
+            // 保持登录（默认开启）：下发长效 HttpOnly Cookie，token 过期后前端凭它静默续期。
+            // 显式传 false（共用电脑勾选取消）则不发；旧 Cookie 若存在也顺手清掉，避免换账号沿用。
+            if (req.getRememberMe() == null || req.getRememberMe()) {
+                rememberMeService.issue(user.getId(), request, response);
+            } else {
+                rememberMeService.clear(request, response);
+            }
+
             // expireIn 必须回传实际签进 token 的那个值：参数页把有效期调短之后，
             // 还按 yml 报给前端就会出现「前端以为还有 8 小时，第 3 小时就 401」。
             return ApiResponse.ok(new LoginResponse("Bearer", token, tokenService.effectiveExpireSeconds(), userView));
@@ -101,6 +115,15 @@ public class AuthController {
             throw e;
         }
     }
+    /**
+     * 保持登录续期（公开）：短效 JWT 过期后，前端凭长效 Cookie 静默换新 token。
+     * 凭证无效 / 账号被禁用一律 401，前端此时才跳登录页。
+     */
+    @PostMapping("/refresh")
+    public ApiResponse<LoginResponse> refresh(HttpServletRequest request, HttpServletResponse response) {
+        return ApiResponse.ok(rememberMeService.refresh(request, response));
+    }
+
     @GetMapping("/me")
     public ApiResponse<LoginResponse.UserView> me() {
         CurrentUser cu = UserContext.get();
@@ -148,11 +171,13 @@ public class AuthController {
         // 先吊销旧令牌，成功后才写入新密码，避免吊销失败时出现密码已改但会话仍有效。
         tokenRevocationService.revoke(token, tokenService.parseClaims(token));
         userMapper.updatePassword(user.getId(), passwordService.encode(req.getNewPassword()));
+        // 改密后所有设备的保持登录一并作废：改了密码还免登录续期，等于改密没改
+        rememberMeService.revokeUser(user.getId());
         return ApiResponse.ok(true);
     }
 
     @PostMapping("/logout")
-    public ApiResponse<Boolean> logout(HttpServletRequest request) {
+    public ApiResponse<Boolean> logout(HttpServletRequest request, HttpServletResponse response) {
         // 服务端吊销（审计 M-1）：前端清掉本地 token 还不够，旧 token 必须在服务端也失效
         String token = bearerToken(request);
         if (token != null) {
@@ -161,6 +186,12 @@ public class AuthController {
             } catch (Exception ignored) {
                 // token 已过期或非法时无需吊销，登出照样成功
             }
+        }
+        // 保持登录凭证也要作废：只清 token 不清 Cookie，刷新一下又自动登回来了
+        try {
+            rememberMeService.clear(request, response);
+        } catch (Exception ignored) {
+            // 凭证清理失败不阻断登出，Cookie 本身也会被 maxAge=0 覆盖
         }
         return ApiResponse.ok(true);
     }

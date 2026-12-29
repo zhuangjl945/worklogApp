@@ -11,7 +11,9 @@ const form = reactive({
   username: '',
   password: '',
   captchaId: '',
-  captchaCode: ''
+  captchaCode: '',
+  // 保持登录默认开启：钉钉推送链接隔几天点开也不用重新登录；共用电脑可取消勾选
+  rememberMe: true
 })
 const captchaImage = ref('')
 
@@ -46,7 +48,7 @@ async function onSubmit() {
 
     loading.value = true
     try {
-      const resp = await login(form.username, form.password, form.captchaId, form.captchaCode)
+      const resp = await login(form.username, form.password, form.captchaId, form.captchaCode, form.rememberMe)
 
       const auth = `${resp.data.tokenType || 'Bearer'} ${resp.data.token}`
       sessionStorage.setItem('access_token', auth)
@@ -132,6 +134,10 @@ async function onSubmit() {
                 </button>
               </div>
             </el-form-item>
+
+            <div class="rememberRow">
+              <el-checkbox v-model="form.rememberMe">保持登录（30 天内免重复登录）</el-checkbox>
+            </div>
 
             <el-button class="submit" type="primary" :loading="loading" @click="onSubmit">登录</el-button>
           </el-form>
@@ -300,6 +306,15 @@ async function onSubmit() {
 
 .captchaBtn span {
   font-size: 12px;
+  color: var(--g-text-muted);
+}
+
+.rememberRow {
+  margin: 2px 0 10px;
+}
+
+.rememberRow :deep(.el-checkbox__label) {
+  font-size: 13px;
   color: var(--g-text-muted);
 }
 

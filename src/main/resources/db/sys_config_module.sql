@@ -22,6 +22,7 @@ INSERT INTO sys_config (config_group, config_key, config_value, config_label, co
 -- 系统基础
 ('system', 'site_name',            '工作日志管理系统',  '系统名称',       '页面标题与侧边栏显示的系统名称',          1),
 ('system', 'jwt_expire_seconds',   '28800',           '登录有效期(秒)',  'JWT Token 过期时间，默认 28800 秒（8小时）', 2),
+('system', 'remember_me_days',     '30',              '保持登录天数',    '登录后免重复登录的天数（HttpOnly Cookie），默认 30 天，1~90；每次续期滑动延长，退出登录/改密/禁用即作废', 3),
 
 -- 文件上传
 ('upload', 'max_file_size_mb',     '5',               '单文件上限(MB)', '单个文件最大允许上传体积',                1),
@@ -65,6 +66,7 @@ INSERT INTO sys_config (config_group, config_key, config_value, config_label, co
 ('ticket_notify', 'dingtalk_enabled', '0', '钉钉推送开关', '新工单落库后推送到钉钉群；需先配好机器人 Webhook（本页或环境变量）再开启，1=开启 / 0=关闭', 1),
 ('ticket_notify', 'dingtalk_webhook', '', '钉钉Webhook', '机器人 Webhook 完整地址（含 access_token，等同密钥）；留空回落环境变量 TICKET_DINGTALK_WEBHOOK，保存后掩码显示', 2),
 ('ticket_notify', 'dingtalk_secret', '', '钉钉加签密钥', '加签密钥（SEC 开头）；留空回落环境变量 TICKET_DINGTALK_SECRET；机器人用关键词/IP 白名单时留空', 3),
+('ticket_notify', 'base_url', '', '系统访问地址', '系统对外访问地址（如 https://ops.example.com），手机钉钉能打开的域名或院内地址；配置后推送消息附「手机处理页」直达链接，留空回落环境变量 TICKET_NOTIFY_BASE_URL，都不配则消息不带链接', 4),
 
 -- 紧急程度（受理时限，管理员可自由调整）
 -- sort_order = urgency code（工单里的 urgency 字段值），config_value = SLA 受理时限（分钟）
@@ -150,7 +152,20 @@ SELECT * FROM (
   SELECT 'ticket_notify' AS a, 'dingtalk_enabled' AS b, '0' AS c, '钉钉推送开关' AS d, '新工单落库后推送到钉钉群；需先配好机器人 Webhook（本页或环境变量）再开启，1=开启 / 0=关闭' AS e, 1 AS f
   UNION ALL SELECT 'ticket_notify','dingtalk_webhook','','钉钉Webhook','机器人 Webhook 完整地址（含 access_token，等同密钥）；留空回落环境变量 TICKET_DINGTALK_WEBHOOK，保存后掩码显示',2
   UNION ALL SELECT 'ticket_notify','dingtalk_secret','','钉钉加签密钥','加签密钥（SEC 开头）；留空回落环境变量 TICKET_DINGTALK_SECRET；机器人用关键词/IP 白名单时留空',3
+  UNION ALL SELECT 'ticket_notify','base_url','','系统访问地址','系统对外访问地址（如 https://ops.example.com），手机钉钉能打开的域名或院内地址；配置后推送消息附「手机处理页」直达链接，留空回落环境变量 TICKET_NOTIFY_BASE_URL，都不配则消息不带链接',4
 ) AS seed
 WHERE NOT EXISTS (
   SELECT 1 FROM `sys_config` s WHERE s.config_group = 'ticket_notify' AND s.config_key = seed.b
+);
+
+-- ============================================================
+-- 已建库升级用：补上「保持登录天数」（重复执行安全）
+-- 只在键不存在时插入，管理员改过的值不会被覆盖；配套建表脚本 user_login_grant.sql
+-- ============================================================
+INSERT INTO `sys_config` (config_group, config_key, config_value, config_label, config_desc, sort_order)
+SELECT * FROM (
+  SELECT 'system' AS a, 'remember_me_days' AS b, '30' AS c, '保持登录天数' AS d, '登录后免重复登录的天数（HttpOnly Cookie），默认 30 天，1~90；每次续期滑动延长，退出登录/改密/禁用即作废' AS e, 3 AS f
+) AS seed
+WHERE NOT EXISTS (
+  SELECT 1 FROM `sys_config` s WHERE s.config_group = 'system' AND s.config_key = seed.b
 );

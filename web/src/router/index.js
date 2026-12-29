@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { can, ensurePermissions, ensureProfile } from '../utils/auth'
+import { tryRefresh } from '../api/http'
 
 import LoginView from '../views/LoginView.vue'
 import HomeView from '../views/HomeView.vue'
@@ -24,6 +25,8 @@ import ContractPaymentView from '../views/ContractPaymentView.vue'
 const MobileTicketFormView = () => import('../views/m/MobileTicketFormView.vue')
 const MobileTicketQueryView = () => import('../views/m/MobileTicketQueryView.vue')
 const MobileTicketDetailView = () => import('../views/m/MobileTicketDetailView.vue')
+// 运维手机处理页：钉钉推送链接的落地页。要登录（守卫自动带 redirect 回跳），不是 meta.public
+const MobileTicketHandleView = () => import('../views/m/MobileTicketHandleView.vue')
 // 管理端工单页同样按需加载：渠道维护页内联了二维码编码器，不该让首屏主包为它买单
 const TicketInboxView = () => import('../views/TicketInboxView.vue')
 const TaskBoardView = () => import('../views/TaskBoardView.vue')
@@ -109,6 +112,8 @@ const router = createRouter({
     // /m/query 要排在 /m/:channelCode 之前：静态段优先，但顺序写清楚比依赖路由排序更可靠
     { path: '/m/query', name: 'm-query', component: MobileTicketQueryView, meta: { public: true } },
     { path: '/m/ticket/:ticketNo', name: 'm-ticket', component: MobileTicketDetailView, meta: { public: true } },
+    // 运维手机处理页：需登录 + ticket.manage（服务端同科室校验兜底），未登录先跳登录再原路回来
+    { path: '/m/handle/:id', name: 'm-handle', component: MobileTicketHandleView, meta: { permission: 'ticket.manage', roles: ['USER'] } },
     { path: '/m', redirect: '/m/query' },
     { path: '/m/:channelCode', name: 'm-form', component: MobileTicketFormView, meta: { public: true } },
     { path: '/:pathMatch(.*)*', redirect: '/' }
@@ -117,8 +122,15 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   if (to.meta?.public) return true
-  const token = sessionStorage.getItem('access_token')
-  if (!token) return { path: '/login', query: { redirect: to.fullPath } }
+  let token = sessionStorage.getItem('access_token')
+  if (!token) {
+    // 保持登录：钉钉推送链接隔天点开时 sessionStorage 早已清空，
+    // 先凭长效 Cookie 静默换新 token，成功就直接进目标页，不打扰用户
+    const ok = await tryRefresh()
+    if (!ok) return { path: '/login', query: { redirect: to.fullPath } }
+    token = sessionStorage.getItem('access_token')
+    if (!token) return { path: '/login', query: { redirect: to.fullPath } }
+  }
 
   const roles = to.meta?.roles
   const permission = to.meta?.permission

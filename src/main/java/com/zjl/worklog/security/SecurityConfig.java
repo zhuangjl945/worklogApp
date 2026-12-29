@@ -47,7 +47,11 @@ public class SecurityConfig {
                                 "/vite.svg",
                                 "/favicon.ico",
                                 "/api/auth/login",
-                                "/api/auth/captcha"
+                                "/api/auth/captcha",
+                                // 保持登录续期：短效 token 已过期才来调它，不能要求登录态；凭证校验在服务内
+                                "/api/auth/refresh",
+                                // 登出必须幂等：token 过期也要能清掉长效 Cookie，否则退出后刷新又自动登回来
+                                "/api/auth/logout"
                         ).permitAll()
                         // 登录接口本身不靠登录态。暴力破解由验证码、IP 限速和失败锁定挡住，见 LoginGuard。
                         // 手机端问题登记：静态页面入口 + 免登录接口

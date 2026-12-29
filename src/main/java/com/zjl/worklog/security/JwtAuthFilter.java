@@ -38,6 +38,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         // 注意：跳过过滤器意味着 UserContext 为空，这些接口内部绝不可依赖登录态。
         return "/api/auth/login".equals(uri)
                 || "/api/auth/captcha".equals(uri)
+                // 续期本来就是「token 已过期」时才调的，校验过期 token 只会白刷一条 warn
+                || "/api/auth/refresh".equals(uri)
                 || uri.startsWith("/api/public/")
                 || uri.startsWith("/assets/")
                 || uri.endsWith(".html");

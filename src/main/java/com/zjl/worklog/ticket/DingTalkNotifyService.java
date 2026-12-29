@@ -60,6 +60,8 @@ public class DingTalkNotifyService {
     public static final String KEY_DINGTALK_WEBHOOK = "dingtalk_webhook";
     /** 加签密钥参数键；页面值优先，留空回落环境变量 */
     public static final String KEY_DINGTALK_SECRET = "dingtalk_secret";
+    /** 系统对外访问地址参数键；配了才在消息里附「手机处理页」直达链接，留空回落环境变量 */
+    public static final String KEY_BASE_URL = "base_url";
 
     /** 官方机器人接口前缀；只接受这个域名，防把工单数据发到任意外部地址 */
     public static final String WEBHOOK_PREFIX = "https://oapi.dingtalk.com/robot/send?access_token=";
@@ -83,6 +85,14 @@ public class DingTalkNotifyService {
     /** @ 的手机号，逗号分隔；留空不 @。也可在消息里用 @所有人（不建议，太吵） */
     @Value("${ticket.notify.dingtalk.at-mobiles:}")
     private String atMobiles;
+
+    /**
+     * 系统对外访问地址（如 https://ops.example.com），环境变量兜底；参数页 base_url 优先。
+     * 配了才在消息末尾附手机处理页直达链接；留空则维持纯文字提示。
+     * 必须是手机钉钉里真正打得开的地址（公网域名或院内可达地址），不能写 localhost。
+     */
+    @Value("${ticket.notify.base-url:}")
+    private String baseUrl;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(3))
@@ -127,6 +137,30 @@ public class DingTalkNotifyService {
         return sysConfig.getString(CONFIG_GROUP, KEY_DINGTALK_SECRET, secret);
     }
 
+    /** 运行期系统访问地址：参数页值优先，留空回落环境变量 */
+    String effectiveBaseUrl() {
+        return sysConfig.getString(CONFIG_GROUP, KEY_BASE_URL, baseUrl);
+    }
+
+    /**
+     * 手机处理页直达链接：{base}/m/handle/{工单id}。
+     * 只接受 http(s) 地址；未配置或配了别的协议一律返回 null（消息退回纯文字提示），
+     * 免得群里出现一条点不开的链接。页面本身仍走登录与同科室校验，链接不带任何凭证。
+     */
+    static String handleUrl(String baseUrl, Long ticketId) {
+        if (!StringUtils.hasText(baseUrl) || ticketId == null) {
+            return null;
+        }
+        String base = baseUrl.trim();
+        if (!base.startsWith("http://") && !base.startsWith("https://")) {
+            return null;
+        }
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        return base + "/m/handle/" + ticketId;
+    }
+
     /** 组装 markdown 消息：只带受理需要的摘要，不带电话/查询密码等敏感项 */
     Map<String, Object> buildMarkdown(TicketCreatedEvent e) {
         StringBuilder text = new StringBuilder();
@@ -148,7 +182,14 @@ public class DingTalkNotifyService {
         if (e.dueTime() != null) {
             text.append("**最晚受理**：").append(e.dueTime().format(TIME_FMT)).append("\n\n");
         }
-        text.append("请到管理端「问题受理台」处理。");
+        String url = handleUrl(effectiveBaseUrl(), e.ticketId());
+        if (url != null) {
+            // 链接落在手机处理页（/m/handle/{id}）：未登录会先引导登录再原路跳回；页面仍校验同科室权限
+            text.append("[👉 点此处理该工单](").append(url).append(")\n\n")
+                    .append("也可到管理端「问题受理台」处理。");
+        } else {
+            text.append("请到管理端「问题受理台」处理。");
+        }
 
         List<String> mobiles = parseMobiles(atMobiles);
         if (!mobiles.isEmpty()) {

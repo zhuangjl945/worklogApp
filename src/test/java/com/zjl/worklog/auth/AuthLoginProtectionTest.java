@@ -10,6 +10,7 @@ import com.zjl.worklog.ticket.TicketRateLimiter;
 import com.zjl.worklog.user.entity.UserEntity;
 import com.zjl.worklog.user.mapper.UserMapper;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -39,11 +40,13 @@ class AuthLoginProtectionTest {
             new LoginCaptchaService(Clock.systemUTC(), 120_000L, () -> "ab12");
     private final LoginGuard guard = new LoginGuard(new TicketRateLimiter(),
             new LoginGuard.Limits(30, 60, 5, 30, 900));
+    private final RememberMeService rememberMe = mock(RememberMeService.class);
     private AuthController controller;
 
     @BeforeEach
     void setUp() {
-        controller = new AuthController(userMapper, passwordService, tokenService, guard, captcha, auditService, mock(TokenRevocationService.class));
+        controller = new AuthController(userMapper, passwordService, tokenService, guard, captcha, auditService,
+                mock(TokenRevocationService.class), rememberMe);
     }
 
     @Test
@@ -51,17 +54,17 @@ class AuthLoginProtectionTest {
     void wrongCaptchaDoesNotTouchAccount() {
         LoginRequest req = body("admin", "secret", "nope");
 
-        BizException e = assertThrows(BizException.class, () -> controller.login(req, ip("10.1.1.1")));
+        BizException e = assertThrows(BizException.class, () -> controller.login(req, ip("10.1.1.1"), resp()));
         assertEquals(4003, e.getCode());
         verify(userMapper, never()).selectByUsername(anyString());
 
         // 验证码输错不应把账号推进失败锁定
         for (int i = 0; i < 5; i++) {
             LoginRequest again = body("admin", "secret", "nope");
-            assertThrows(BizException.class, () -> controller.login(again, ip("10.1.1.1")));
+            assertThrows(BizException.class, () -> controller.login(again, ip("10.1.1.1"), resp()));
         }
         BizException stillCaptcha = assertThrows(BizException.class,
-                () -> controller.login(body("admin", "secret", "nope"), ip("10.1.1.1")));
+                () -> controller.login(body("admin", "secret", "nope"), ip("10.1.1.1"), resp()));
         assertEquals(4003, stillCaptcha.getCode());
     }
 
@@ -73,12 +76,12 @@ class AuthLoginProtectionTest {
 
         for (int i = 0; i < 5; i++) {
             BizException wrong = assertThrows(BizException.class,
-                    () -> controller.login(valid("admin", "bad"), ip("10.2.2.2")));
+                    () -> controller.login(valid("admin", "bad"), ip("10.2.2.2"), resp()));
             assertEquals(4001, wrong.getCode());
         }
 
         BizException locked = assertThrows(BizException.class,
-                () -> controller.login(valid("admin", "bad"), ip("10.2.2.3")));
+                () -> controller.login(valid("admin", "bad"), ip("10.2.2.3"), resp()));
         assertEquals(42905, locked.getCode());
         verify(userMapper, times(5)).selectByUsername("admin");
     }
@@ -95,17 +98,35 @@ class AuthLoginProtectionTest {
 
         for (int i = 0; i < 4; i++) {
             assertEquals(4001, assertThrows(BizException.class,
-                    () -> controller.login(valid("admin", "bad"), ip("10.3.3.3"))).getCode());
+                    () -> controller.login(valid("admin", "bad"), ip("10.3.3.3"), resp())).getCode());
         }
 
-        var resp = controller.login(valid("admin", "secret"), ip("10.3.3.3"));
+        var resp = controller.login(valid("admin", "secret"), ip("10.3.3.3"), resp());
         assertEquals("tok", resp.getData().getToken());
+        // 默认保持登录：成功登录必须下发长效凭证
+        verify(rememberMe).issue(eq(7L), any(), any());
 
         // 成功前已经错了 4 次。若成功没清掉计数，再错 2 次就会被锁；清掉之后这两次仍只是口令错误。
         assertEquals(4001, assertThrows(BizException.class,
-                () -> controller.login(valid("admin", "bad"), ip("10.3.3.4"))).getCode());
+                () -> controller.login(valid("admin", "bad"), ip("10.3.3.4"), resp())).getCode());
         assertEquals(4001, assertThrows(BizException.class,
-                () -> controller.login(valid("admin", "bad"), ip("10.3.3.4"))).getCode());
+                () -> controller.login(valid("admin", "bad"), ip("10.3.3.4"), resp())).getCode());
+    }
+
+    @Test
+    @DisplayName("显式关闭保持登录时不发凭证，并清掉旧 Cookie")
+    void optOutSkipsRememberMeCookie() {
+        when(userMapper.selectByUsername("admin")).thenReturn(user());
+        when(passwordService.matchesAndUpgrade(any(), eq("secret"))).thenReturn(true);
+        when(tokenService.generateToken(any(), any(), any(), any(), any())).thenReturn("tok");
+        when(tokenService.effectiveExpireSeconds()).thenReturn(3600L);
+
+        LoginRequest req = valid("admin", "secret");
+        req.setRememberMe(false);
+        controller.login(req, ip("10.4.4.4"), resp());
+
+        verify(rememberMe, never()).issue(any(), any(), any());
+        verify(rememberMe).clear(any(), any());
     }
 
     @Test
@@ -117,10 +138,10 @@ class AuthLoginProtectionTest {
         when(tokenService.generateToken(any(), any(), any(), any(), any())).thenReturn("tok");
         when(tokenService.effectiveExpireSeconds()).thenReturn(3600L);
 
-        assertThrows(BizException.class, () -> controller.login(valid("admin", "bad"), ip("10.9.9.9")));
+        assertThrows(BizException.class, () -> controller.login(valid("admin", "bad"), ip("10.9.9.9"), resp()));
         verify(auditService).recordLogin(eq(7L), eq("admin"), eq("管理员"), eq("10.9.9.9"), any(), eq(false), eq("用户名或密码错误"));
 
-        controller.login(valid("admin", "secret"), ip("10.9.9.9"));
+        controller.login(valid("admin", "secret"), ip("10.9.9.9"), resp());
         verify(auditService).recordLogin(eq(7L), eq("admin"), eq("管理员"), eq("10.9.9.9"), any(), eq(true), isNull());
     }
     private LoginRequest valid(String username, String password) {
@@ -156,5 +177,9 @@ class AuthLoginProtectionTest {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getRemoteAddr()).thenReturn(addr);
         return request;
+    }
+
+    private static HttpServletResponse resp() {
+        return mock(HttpServletResponse.class);
     }
 }

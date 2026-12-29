@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="com.zjl.worklog.user.mapper.LoginGrantMapper">
+
+    <insert id="insert">
+        INSERT INTO user_login_grant (grant_hash, user_id, expires_at)
+        VALUES (#{hash}, #{userId}, DATE_ADD(CURRENT_TIMESTAMP, INTERVAL #{days} DAY))
+        ON DUPLICATE KEY UPDATE expires_at = DATE_ADD(CURRENT_TIMESTAMP, INTERVAL #{days} DAY)
+    </insert>
+
+    <select id="selectUserIdByHash" resultType="java.lang.Long">
+        SELECT user_id FROM user_login_grant
+        WHERE grant_hash = #{hash} AND expires_at > CURRENT_TIMESTAMP
+        LIMIT 1
+    </select>
+
+    <update id="renew">
+        UPDATE user_login_grant
+        SET expires_at = DATE_ADD(CURRENT_TIMESTAMP, INTERVAL #{days} DAY)
+        WHERE grant_hash = #{hash} AND expires_at > CURRENT_TIMESTAMP
+    </update>
+
+    <delete id="deleteByHash">
+        DELETE FROM user_login_grant WHERE grant_hash = #{hash}
+    </delete>
+
+    <delete id="deleteByUserId">
+        DELETE FROM user_login_grant WHERE user_id = #{userId}
+    </delete>
+
+    <delete id="deleteExpired">
+        DELETE FROM user_login_grant WHERE expires_at &lt;= CURRENT_TIMESTAMP
+    </delete>
+
+</mapper>
