@@ -8,7 +8,6 @@ import com.zjl.worklog.common.exception.BizException;
 import com.zjl.worklog.security.CurrentUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -38,9 +37,12 @@ public class OssSignedUrlService {
     private static final Logger log = LoggerFactory.getLogger(OssSignedUrlService.class);
 
     private final OssAccessService accessService;
+    /** endpoint/bucket/dir_prefix 页面值优先、配置文件兜底；AK 仍只来自配置文件/环境变量 */
+    private final OssRuntimeConfig ossConfig;
 
-    public OssSignedUrlService(OssAccessService accessService) {
+    public OssSignedUrlService(OssAccessService accessService, OssRuntimeConfig ossConfig) {
         this.accessService = accessService;
+        this.ossConfig = ossConfig;
     }
 
     /** 下限：太短会在页面还没渲染完就过期 */
@@ -48,21 +50,6 @@ public class OssSignedUrlService {
     /** 上限：签名地址会被写进浏览器历史与代理日志，不给它长时间有效 */
     private static final int MAX_TTL_SECONDS = 600;
     private static final int DEFAULT_TTL_SECONDS = 300;
-
-    @Value("${aliyun.oss.endpoint:}")
-    private String endpoint;
-
-    @Value("${aliyun.oss.bucket:}")
-    private String bucket;
-
-    @Value("${aliyun.oss.access-key-id:}")
-    private String accessKeyId;
-
-    @Value("${aliyun.oss.access-key-secret:}")
-    private String accessKeySecret;
-
-    @Value("${aliyun.oss.dir-prefix:}")
-    private String dirPrefix;
 
         /**
      * 批量换签名读地址。入参可以是完整地址或 objectKey；越权/非法的条目返回 null 而不是整体报错，
@@ -99,11 +86,11 @@ public class OssSignedUrlService {
         toSign.retainAll(accessService.filterReadable(cu, toSign));
 
         Map<String, String> signedByKey = new LinkedHashMap<>();
-        OSS ossClient = new OSSClientBuilder().build(clientEndpoint(), accessKeyId, accessKeySecret);
+        OSS ossClient = new OSSClientBuilder().build(ossConfig.clientEndpoint(), ossConfig.accessKeyId(), ossConfig.accessKeySecret());
         try {
             Date expiration = new Date(System.currentTimeMillis() + ttl * 1000L);
             for (String key : toSign) {
-                GeneratePresignedUrlRequest request = new GeneratePresignedUrlRequest(bucket, key, HttpMethod.GET);
+                GeneratePresignedUrlRequest request = new GeneratePresignedUrlRequest(ossConfig.bucket(), key, HttpMethod.GET);
                 request.setExpiration(expiration);
                 signedByKey.put(key, OssKeys.preferHttps(ossClient.generatePresignedUrl(request).toString()));
             }
@@ -146,31 +133,20 @@ public class OssSignedUrlService {
     }
 
     private void ensureConfigured() {
-        if (!StringUtils.hasText(accessKeyId) || !StringUtils.hasText(accessKeySecret)) {
+        if (!StringUtils.hasText(ossConfig.accessKeyId()) || !StringUtils.hasText(ossConfig.accessKeySecret())) {
             throw new BizException(500, "OSS AccessKey 未配置");
         }
-        if (!StringUtils.hasText(endpoint) || !StringUtils.hasText(bucket)) {
+        if (!StringUtils.hasText(ossConfig.endpoint()) || !StringUtils.hasText(ossConfig.bucket())) {
             throw new BizException(500, "OSS endpoint/bucket 未配置");
         }
     }
 
     /** 与 OssController 一致：只允许本站目录前缀下的对象，避免拿任意 key 换地址 */
     private boolean allowed(String key) {
-        String prefix = dirPrefix == null ? "" : dirPrefix.trim();
-        if (prefix.startsWith("/")) {
-            prefix = prefix.substring(1);
-        }
+        String prefix = ossConfig.dirPrefix();
         if (!StringUtils.hasText(prefix)) {
             return true;
         }
         return key.startsWith(prefix);
-    }
-
-    private String clientEndpoint() {
-        String e = endpoint == null ? "" : endpoint.trim();
-        if (e.startsWith("http://") || e.startsWith("https://")) {
-            return e;
-        }
-        return "https://" + e;
     }
 }

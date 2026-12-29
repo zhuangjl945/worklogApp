@@ -53,10 +53,11 @@ public class SysConfigController {
      *   <li>ticket_notify.* → DingTalkNotifyService 的新工单钉钉推送开关与 Webhook/加签密钥（页面值优先、环境变量兜底；查询掩码显示）</li>
      *   <li>inspection.* → InspectionRecordController 复核接口的「允许复核本人巡检单」开关</li>
      *   <li>logging.* → LoggingLevelService 立刻改 Logback 级别</li>
+     *   <li>oss.endpoint / bucket / dir_prefix → OssRuntimeConfig 统一读取（页面值优先、application.yml 兜底），全部 OSS 消费方现取现用</li>
      * </ul>
      *
      * <p>刻意留在清单外的：upload.max_request_size_mb（Spring multipart 在启动期就固定了）、
-     * oss.*（endpoint/bucket/AK 属于部署配置，页面上改错一次全站附件就废）、system.site_name（目前没有消费方）。
+     * oss 的 AccessKey（凭证不进参数页/数据库，仍走配置文件与环境变量）、system.site_name（目前没有消费方）。
      */
     private static final Set<String> RUNTIME_EFFECTIVE = Set.of(
             "rate_limit|ip_count",
@@ -76,7 +77,10 @@ public class SysConfigController {
             "ticket_form|*",
             "ticket_notify|*",
             "inspection|*",
-            "logging|*"
+            "logging|*",
+            "oss|endpoint",
+            "oss|bucket",
+            "oss|dir_prefix"
     );
 
     /**
@@ -309,6 +313,20 @@ public class SysConfigController {
             if ("dingtalk_secret".equals(key) && !value.trim().startsWith("SEC")) {
                 throw new BizException(40001, "「" + existed.getConfigLabel()
                         + "」必须是 SEC 开头的加签密钥；机器人用关键词/IP 白名单时请留空");
+            }
+        }
+        // OSS 连接参数改错一次全站附件就废：非空时必须是纯主机名/桶名/目录，不带协议、路径和空白
+        if ("oss".equals(existed.getConfigGroup()) && value != null && !value.isBlank()) {
+            String key = existed.getConfigKey();
+            String v = value.trim();
+            if (("endpoint".equals(key) || "bucket".equals(key))
+                    && (v.contains("://") || v.contains("/") || v.chars().anyMatch(Character::isWhitespace))) {
+                throw new BizException(40001, "「" + existed.getConfigLabel()
+                        + "」只填主机名或 Bucket 名，不要带 https://、路径或空格");
+            }
+            if ("dir_prefix".equals(key) && (v.contains("..") || v.chars().anyMatch(Character::isWhitespace))) {
+                throw new BizException(40001, "「" + existed.getConfigLabel()
+                        + "」是目录前缀（如 work-records/），不能包含 .. 或空格");
             }
         }
     }

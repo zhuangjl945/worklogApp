@@ -5,7 +5,6 @@ import com.aliyun.oss.OSSClientBuilder;
 import com.zjl.worklog.common.exception.BizException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -21,24 +20,12 @@ public class OssDeleteService {
     private static final Logger log = LoggerFactory.getLogger(OssDeleteService.class);
 
     private final JdbcTemplate jdbcTemplate;
+    /** endpoint/bucket/dir_prefix 页面值优先、配置文件兜底；AK 仍只来自配置文件/环境变量 */
+    private final OssRuntimeConfig ossConfig;
 
-    @Value("${aliyun.oss.endpoint}")
-    private String endpoint;
-
-    @Value("${aliyun.oss.bucket}")
-    private String bucket;
-
-    @Value("${aliyun.oss.access-key-id}")
-    private String accessKeyId;
-
-    @Value("${aliyun.oss.access-key-secret}")
-    private String accessKeySecret;
-
-    @Value("${aliyun.oss.dir-prefix:}")
-    private String dirPrefix;
-
-    public OssDeleteService(JdbcTemplate jdbcTemplate) {
+    public OssDeleteService(JdbcTemplate jdbcTemplate, OssRuntimeConfig ossConfig) {
         this.jdbcTemplate = jdbcTemplate;
+        this.ossConfig = ossConfig;
     }
 
     /**
@@ -61,9 +48,9 @@ public class OssDeleteService {
             throw new BizException(40005, "该文件仍被业务记录引用，不能直接删除；请先在对应记录里移除附件");
         }
 
-        OSS ossClient = new OSSClientBuilder().build(ossClientEndpoint(), accessKeyId, accessKeySecret);
+        OSS ossClient = new OSSClientBuilder().build(ossConfig.clientEndpoint(), ossConfig.accessKeyId(), ossConfig.accessKeySecret());
         try {
-            ossClient.deleteObject(bucket, k);
+            ossClient.deleteObject(ossConfig.bucket(), k);
             log.info("OSS 对象已删除: operator={} key={}", operator, k);
             // 删除成功后清理上传登记行；失败只告警，不影响删除主流程
             try {
@@ -104,32 +91,18 @@ public class OssDeleteService {
     }
 
     private void ensureOssConfigured() {
-        if (!StringUtils.hasText(accessKeyId) || !StringUtils.hasText(accessKeySecret)) {
+        if (!StringUtils.hasText(ossConfig.accessKeyId()) || !StringUtils.hasText(ossConfig.accessKeySecret())) {
             throw new BizException(500, "OSS AccessKey 未配置");
         }
-        if (!StringUtils.hasText(endpoint) || !StringUtils.hasText(bucket)) {
+        if (!StringUtils.hasText(ossConfig.endpoint()) || !StringUtils.hasText(ossConfig.bucket())) {
             throw new BizException(500, "OSS endpoint/bucket 未配置");
         }
     }
 
     private void assertKeyAllowed(String key) {
-        String prefix = normalizeDir(dirPrefix);
+        String prefix = ossConfig.dirPrefix();
         if (StringUtils.hasText(prefix) && !key.startsWith(prefix)) {
             throw new BizException(403, "不允许访问该对象");
         }
-    }
-
-    private String ossClientEndpoint() {
-        String e = endpoint == null ? "" : endpoint.trim();
-        if (e.startsWith("http://") || e.startsWith("https://")) return e;
-        return "https://" + e;
-    }
-
-    private static String normalizeDir(String dir) {
-        if (!StringUtils.hasText(dir)) return "";
-        String d = dir.trim();
-        if (d.startsWith("/")) d = d.substring(1);
-        if (!d.isEmpty() && !d.endsWith("/")) d = d + "/";
-        return d;
     }
 }

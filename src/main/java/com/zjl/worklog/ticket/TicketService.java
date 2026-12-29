@@ -99,9 +99,14 @@ public class TicketService {
     private final ObjectMapper objectMapper;
     private final ApplicationEventPublisher eventPublisher;
 
-    /** 图片 key 的根前缀，与 OSS 配置保持一致 */
+    /** 图片 key 的根前缀兜底值：真正生效的值每次现读「参数配置 → OSS 存储」，yml 只在缺项时顶上 */
     @Value("${aliyun.oss.dir-prefix:}")
-    private String ossDirPrefix;
+    private String ossDirPrefixFallback;
+
+    private String ossDirPrefix() {
+        return sysConfig.getString(com.zjl.worklog.oss.OssRuntimeConfig.GROUP_OSS,
+                com.zjl.worklog.oss.OssRuntimeConfig.KEY_DIR_PREFIX, ossDirPrefixFallback);
+    }
 
     /*
      * 下面四个 @Value 是「兜底值」，不是唯一来源：真正生效的值每次现读
@@ -851,7 +856,7 @@ public class TicketService {
         if (keys == null) {
             return result;
         }
-        String prefix = TicketImageKeys.inspectionPrefix(ossDirPrefix);
+        String prefix = TicketImageKeys.inspectionPrefix(ossDirPrefix());
         for (String key : keys) {
             if (!StringUtils.hasText(key)) {
                 continue;
@@ -1006,7 +1011,7 @@ public class TicketService {
             if (k.isEmpty()) {
                 continue;
             }
-            if (!TicketImageKeys.belongsToChannel(ossDirPrefix, channelCode, k)) {
+            if (!TicketImageKeys.belongsToChannel(ossDirPrefix(), channelCode, k)) {
                 throw new BizException(40303, "图片不属于当前登记入口，请重新上传");
             }
             if (!result.contains(k)) {

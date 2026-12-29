@@ -19,35 +19,28 @@ import java.io.InputStream;
 @Service
 public class OssObjectReader {
 
-    @Value("${aliyun.oss.endpoint:}")
-    private String endpoint;
-
-    @Value("${aliyun.oss.bucket:}")
-    private String bucket;
-
-    @Value("${aliyun.oss.access-key-id:}")
-    private String accessKeyId;
-
-    @Value("${aliyun.oss.access-key-secret:}")
-    private String accessKeySecret;
+    /** endpoint/bucket 页面值优先、配置文件兜底；AK 仍只来自配置文件/环境变量 */
+    private final OssRuntimeConfig ossConfig;
 
     /** 代理读取单文件上限（默认 15MB）：图片场景足够，防止超大对象把堆内存打爆 */
     @Value("${aliyun.oss.max-image-bytes:15728640}")
     private long maxImageBytes;
+
+    public OssObjectReader(OssRuntimeConfig ossConfig) {
+        this.ossConfig = ossConfig;
+    }
 
     /** 读出对象字节；调用方必须先完成权限校验 */
     public byte[] read(String key) {
         if (!StringUtils.hasText(key)) {
             throw new BizException(40001, "缺少文件标识");
         }
-        if (!StringUtils.hasText(accessKeyId) || !StringUtils.hasText(accessKeySecret)) {
+        if (!StringUtils.hasText(ossConfig.accessKeyId()) || !StringUtils.hasText(ossConfig.accessKeySecret())) {
             throw new BizException(500, "OSS AccessKey 未配置");
         }
-        String e = endpoint == null ? "" : endpoint.trim();
-        String clientEndpoint = (e.startsWith("http://") || e.startsWith("https://")) ? e : "https://" + e;
 
-        OSS ossClient = new OSSClientBuilder().build(clientEndpoint, accessKeyId, accessKeySecret);
-        try (OSSObject object = ossClient.getObject(bucket, key);
+        OSS ossClient = new OSSClientBuilder().build(ossConfig.clientEndpoint(), ossConfig.accessKeyId(), ossConfig.accessKeySecret());
+        try (OSSObject object = ossClient.getObject(ossConfig.bucket(), key);
              InputStream in = object.getObjectContent()) {
             // 分块读取并累计校验上限，超限立刻中断，不做无上限的 readAllBytes
             java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();

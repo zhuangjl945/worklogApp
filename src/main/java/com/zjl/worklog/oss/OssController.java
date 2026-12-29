@@ -50,24 +50,13 @@ public class OssController {
             "pdf", "jpg", "jpeg", "png", "gif", "webp", "doc", "docx"
     );
 
-    @Value("${aliyun.oss.endpoint}")
-    private String endpoint;
-
-    @Value("${aliyun.oss.bucket}")
-    private String bucket;
-
-    @Value("${aliyun.oss.access-key-id}")
-    private String accessKeyId;
-
-    @Value("${aliyun.oss.access-key-secret}")
-    private String accessKeySecret;
-
-    @Value("${aliyun.oss.dir-prefix:}")
-    private String dirPrefix;
-
     /** 流式代理单文件上限（默认 100MB）：超限直接拒绝，避免超大对象拖垮连接与带宽 */
     @Value("${aliyun.oss.max-proxy-bytes:104857600}")
     private long maxProxyBytes;
+
+    /** endpoint/bucket/dir_prefix 页面值优先、配置文件兜底；AK 仍只来自配置文件/环境变量 */
+    @Autowired
+    private OssRuntimeConfig ossConfig;
 
     /** 删除走 {@link OssDeleteService}，这里只做登录门槛。 */
     @Autowired
@@ -98,7 +87,7 @@ public class OssController {
         // 图片内联展示；pdf/office 一律按附件下载，预览走 /preview-url 的服务端嗅探
         String contentDisposition = resolvedType.startsWith("image/") ? "inline" : "attachment";
 
-        String resolvedDir = normalizeDir(dirPrefix) + normalizeDir(dir);
+        String resolvedDir = ossConfig.dirPrefix() + normalizeDir(dir);
 
         LocalDate now = LocalDate.now();
         String objectKeyPrefix = resolvedDir
@@ -115,7 +104,7 @@ public class OssController {
         long expireEndTime = System.currentTimeMillis() + expireSeconds * 1000;
         var expiration = new Date(expireEndTime);
 
-        OSS ossClient = new OSSClientBuilder().build(ossClientEndpoint(), accessKeyId, accessKeySecret);
+        OSS ossClient = new OSSClientBuilder().build(ossConfig.clientEndpoint(), ossConfig.accessKeyId(), ossConfig.accessKeySecret());
         try {
             PolicyConditions conditions = new PolicyConditions();
             conditions.addConditionItem(PolicyConditions.COND_KEY, key);
@@ -131,12 +120,12 @@ public class OssController {
             String encodedPolicy = Base64.getEncoder().encodeToString(binaryData);
             String postSignature = ossClient.calculatePostSignature(postPolicy);
 
-            String host = "https://" + bucket + "." + endpointHost();
+            String host = "https://" + ossConfig.bucket() + "." + ossConfig.endpointHost();
             String url = host + "/" + key;
 
             Map<String, Object> resp = new LinkedHashMap<>();
             resp.put("host", host);
-            resp.put("accessKeyId", accessKeyId);
+            resp.put("accessKeyId", ossConfig.accessKeyId());
             resp.put("policy", encodedPolicy);
             resp.put("signature", postSignature);
             resp.put("key", key);
@@ -165,7 +154,7 @@ public class OssController {
             throw new BizException(40300, "无权访问该文件");
         }
 
-        OSS ossClient = new OSSClientBuilder().build(ossClientEndpoint(), accessKeyId, accessKeySecret);
+        OSS ossClient = new OSSClientBuilder().build(ossConfig.clientEndpoint(), ossConfig.accessKeyId(), ossConfig.accessKeySecret());
         try {
             // 只取前 16 字节做魔数嗅探，不再把整个对象读进堆内存
             byte[] head = readObjectHead(ossClient, key);
@@ -176,7 +165,7 @@ public class OssController {
             String downloadName = suggestedFilename(key, ext, contentType);
 
             Date expiration = new Date(System.currentTimeMillis() + 10 * 60 * 1000L);
-            GeneratePresignedUrlRequest request = new GeneratePresignedUrlRequest(bucket, key, HttpMethod.GET);
+            GeneratePresignedUrlRequest request = new GeneratePresignedUrlRequest(ossConfig.bucket(), key, HttpMethod.GET);
             request.setExpiration(expiration);
             ResponseHeaderOverrides overrides = new ResponseHeaderOverrides();
             overrides.setContentType(contentType);
@@ -212,10 +201,10 @@ public class OssController {
             throw new BizException(40300, "无权访问该文件");
         }
 
-        OSS ossClient = new OSSClientBuilder().build(ossClientEndpoint(), accessKeyId, accessKeySecret);
+        OSS ossClient = new OSSClientBuilder().build(ossConfig.clientEndpoint(), ossConfig.accessKeyId(), ossConfig.accessKeySecret());
         OSSObject object = null;
         try {
-            object = ossClient.getObject(bucket, key);
+            object = ossClient.getObject(ossConfig.bucket(), key);
             long contentLength = object.getObjectMetadata().getContentLength();
             if (contentLength > maxProxyBytes) {
                 throw new BizException(40001, "文件超过在线查看大小上限");
@@ -275,38 +264,19 @@ public class OssController {
     }
 
     private void ensureOssConfigured() {
-        if (!StringUtils.hasText(accessKeyId) || !StringUtils.hasText(accessKeySecret)) {
+        if (!StringUtils.hasText(ossConfig.accessKeyId()) || !StringUtils.hasText(ossConfig.accessKeySecret())) {
             throw new BizException(500, "OSS AccessKey 未配置");
         }
-        if (!StringUtils.hasText(endpoint) || !StringUtils.hasText(bucket)) {
+        if (!StringUtils.hasText(ossConfig.endpoint()) || !StringUtils.hasText(ossConfig.bucket())) {
             throw new BizException(500, "OSS endpoint/bucket 未配置");
         }
     }
 
     private void assertKeyAllowed(String key) {
-        String prefix = normalizeDir(dirPrefix);
+        String prefix = ossConfig.dirPrefix();
         if (StringUtils.hasText(prefix) && !key.startsWith(prefix)) {
             throw new BizException(403, "不允许访问该对象");
         }
-    }
-
-    private String ossClientEndpoint() {
-        String e = endpoint == null ? "" : endpoint.trim();
-        if (e.startsWith("http://") || e.startsWith("https://")) return e;
-        return "https://" + e;
-    }
-
-    private String endpointHost() {
-        String e = endpoint == null ? "" : endpoint.trim();
-        if (e.startsWith("http://") || e.startsWith("https://")) {
-            try {
-                String host = URI.create(e).getHost();
-                return host != null ? host : e.replaceFirst("^https?://", "");
-            } catch (Exception ignored) {
-                return e.replaceFirst("^https?://", "");
-            }
-        }
-        return e;
     }
 
     private String extractKey(String fileUrl) {
@@ -333,9 +303,10 @@ public class OssController {
             throw new BizException(400, "非法文件地址");
         }
 
+        String bucket = ossConfig.bucket();
         String hostLc = host == null ? "" : host.toLowerCase(Locale.ROOT);
-        String virtualHost = (bucket + "." + endpointHost()).toLowerCase(Locale.ROOT);
-        String endpointLc = endpointHost().toLowerCase(Locale.ROOT);
+        String virtualHost = (bucket + "." + ossConfig.endpointHost()).toLowerCase(Locale.ROOT);
+        String endpointLc = ossConfig.endpointHost().toLowerCase(Locale.ROOT);
         String bucketLc = bucket.toLowerCase(Locale.ROOT);
 
         if (hostLc.equals(virtualHost) || hostLc.startsWith(bucketLc + ".")) {
@@ -346,7 +317,7 @@ public class OssController {
             if (path.startsWith(prefix) || path.startsWith(bucketLc + "/")) {
                 return path.substring(path.indexOf('/') + 1);
             }
-            if (path.startsWith(normalizeDir(dirPrefix))) {
+            if (path.startsWith(ossConfig.dirPrefix())) {
                 return path;
             }
         }
@@ -359,7 +330,7 @@ public class OssController {
      * 0 字节对象会让 OSS 返回 InvalidRange，此时返回空数组按「无法嗅探」处理。
      */
     private byte[] readObjectHead(OSS ossClient, String key) {
-        GetObjectRequest request = new GetObjectRequest(bucket, key);
+        GetObjectRequest request = new GetObjectRequest(ossConfig.bucket(), key);
         request.setRange(0, 15);
         OSSObject object = null;
         try {

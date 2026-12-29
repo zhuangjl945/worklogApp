@@ -251,12 +251,16 @@ public class PublicTicketController {
                 .body(data);
     }
 
-    /** dir-prefix 由 TicketService 统一持有，这里只为拼目录再取一次配置 */
+    /** dir-prefix 兜底值：真正生效的值每次现读「参数配置 → OSS 存储」，yml 只在缺项时顶上 */
     @org.springframework.beans.factory.annotation.Value("${aliyun.oss.dir-prefix:}")
     private String ossDirPrefixValue;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.zjl.worklog.config.SysConfigService sysConfigService;
+
     private String ossDirPrefix() {
-        return ossDirPrefixValue;
+        return sysConfigService.getString(com.zjl.worklog.oss.OssRuntimeConfig.GROUP_OSS,
+                com.zjl.worklog.oss.OssRuntimeConfig.KEY_DIR_PREFIX, ossDirPrefixValue);
     }
 
     /**

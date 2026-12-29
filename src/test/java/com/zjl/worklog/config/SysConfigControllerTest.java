@@ -71,9 +71,12 @@ class SysConfigControllerTest {
         assertTrue(SysConfigController.isRuntimeEffective("ticket_form", "require_phone"));
         assertTrue(SysConfigController.isRuntimeEffective("logging", "root_level"));
         assertTrue(SysConfigController.isRuntimeEffective("logging", "app_level"));
-        // 这些的实际取值来自 application.yml，页面上改了没人读
-        assertFalse(SysConfigController.isRuntimeEffective("oss", "bucket"));
-        assertFalse(SysConfigController.isRuntimeEffective("oss", "endpoint"));
+        // OSS 连接参数已由 OssRuntimeConfig 接管：页面值优先、yml 兜底
+        assertTrue(SysConfigController.isRuntimeEffective("oss", "bucket"));
+        assertTrue(SysConfigController.isRuntimeEffective("oss", "endpoint"));
+        assertTrue(SysConfigController.isRuntimeEffective("oss", "dir_prefix"));
+        // 这些的实际取值来自 application.yml/环境变量，页面上改了没人读
+        assertFalse(SysConfigController.isRuntimeEffective("oss", "access_key_id"));
         assertFalse(SysConfigController.isRuntimeEffective("system", "site_name"));
         assertFalse(SysConfigController.isRuntimeEffective("upload", "max_request_size_mb"));
         assertFalse(SysConfigController.isRuntimeEffective("rate_limit", "not_a_real_key"));
@@ -86,16 +89,47 @@ class SysConfigControllerTest {
     @DisplayName("批量保存里混进不可生效的键时，整批拒绝且不落库")
     void batchRejectsNonEffectiveKeysAtomically() {
         when(mapper.selectById(5L)).thenReturn(row(5L, "rate_limit", "ip_count", "单IP提交次数"));
-        when(mapper.selectById(9L)).thenReturn(row(9L, "oss", "endpoint", "OSS Endpoint"));
+        when(mapper.selectById(9L)).thenReturn(row(9L, "system", "site_name", "系统名称"));
 
         BizException e = assertThrows(BizException.class,
-                () -> controller.batchUpdate(List.of(item(5L, "30"), item(9L, "oss-cn-shanghai.aliyuncs.com"))));
+                () -> controller.batchUpdate(List.of(item(5L, "30"), item(9L, "新系统名"))));
 
         assertEquals(40003, e.getCode());
         assertTrue(e.getMessage().contains("不会生效"));
         // 半批写入会在页面上呈现成「有的保存了有的没有」，最难解释，所以一条都不能写
         verify(mapper, never()).updateValue(anyLong(), anyString());
         verify(sysConfigService, never()).invalidate();
+    }
+
+    @Test
+    @DisplayName("OSS 连接参数可保存，并让运行期快照立刻刷新")
+    void batchUpdatesOssKeysAndInvalidates() {
+        when(mapper.selectById(9L)).thenReturn(row(9L, "oss", "endpoint", "OSS Endpoint"));
+        when(mapper.selectById(10L)).thenReturn(row(10L, "oss", "bucket", "OSS Bucket"));
+        when(mapper.selectById(11L)).thenReturn(row(11L, "oss", "dir_prefix", "OSS 目录前缀"));
+
+        controller.batchUpdate(List.of(
+                item(9L, "oss-cn-shanghai.aliyuncs.com"),
+                item(10L, "worklog-oss"),
+                item(11L, "work-records/")));
+
+        verify(mapper).updateValue(9L, "oss-cn-shanghai.aliyuncs.com");
+        verify(mapper).updateValue(10L, "worklog-oss");
+        verify(mapper).updateValue(11L, "work-records/");
+        verify(sysConfigService).invalidate();
+    }
+
+    @Test
+    @DisplayName("OSS 连接参数带协议/路径/穿越符时整批拒绝")
+    void batchRejectsMalformedOssValues() {
+        when(mapper.selectById(9L)).thenReturn(row(9L, "oss", "endpoint", "OSS Endpoint"));
+        when(mapper.selectById(11L)).thenReturn(row(11L, "oss", "dir_prefix", "OSS 目录前缀"));
+
+        assertEquals(40001, assertThrows(BizException.class,
+                () -> controller.batchUpdate(List.of(item(9L, "https://oss-cn-hangzhou.aliyuncs.com")))).getCode());
+        assertEquals(40001, assertThrows(BizException.class,
+                () -> controller.batchUpdate(List.of(item(11L, "../etc/")))).getCode());
+        verify(mapper, never()).updateValue(anyLong(), anyString());
     }
 
     @Test

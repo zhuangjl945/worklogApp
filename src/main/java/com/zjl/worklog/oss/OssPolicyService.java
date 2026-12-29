@@ -5,7 +5,6 @@ import com.aliyun.oss.OSSClientBuilder;
 import com.aliyun.oss.model.MatchMode;
 import com.aliyun.oss.model.PolicyConditions;
 import com.zjl.worklog.common.exception.BizException;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -51,17 +50,12 @@ public class OssPolicyService {
     /** 直传签名有效期：30 秒，只够一次 PUT */
     private static final long POLICY_EXPIRE_SECONDS = 30L;
 
-    @Value("${aliyun.oss.endpoint:}")
-    private String endpoint;
+    /** endpoint/bucket 页面值优先、配置文件兜底；AK 仍只来自配置文件/环境变量 */
+    private final OssRuntimeConfig ossConfig;
 
-    @Value("${aliyun.oss.bucket:}")
-    private String bucket;
-
-    @Value("${aliyun.oss.access-key-id:}")
-    private String accessKeyId;
-
-    @Value("${aliyun.oss.access-key-secret:}")
-    private String accessKeySecret;
+    public OssPolicyService(OssRuntimeConfig ossConfig) {
+        this.ossConfig = ossConfig;
+    }
 
     /**
      * 为指定目录签发图片直传策略。
@@ -87,7 +81,7 @@ public class OssPolicyService {
         long expireEndTime = System.currentTimeMillis() + POLICY_EXPIRE_SECONDS * 1000L;
         Date expiration = new Date(expireEndTime);
 
-        OSS ossClient = new OSSClientBuilder().build(clientEndpoint(), accessKeyId, accessKeySecret);
+        OSS ossClient = new OSSClientBuilder().build(ossConfig.clientEndpoint(), ossConfig.accessKeyId(), ossConfig.accessKeySecret());
         try {
             PolicyConditions conditions = new PolicyConditions();
             // key 完全由服务端决定：客户端无法指定文件名，也就无法覆盖别人的对象
@@ -100,11 +94,11 @@ public class OssPolicyService {
             String encodedPolicy = Base64.getEncoder().encodeToString(postPolicy.getBytes(StandardCharsets.UTF_8));
             String postSignature = ossClient.calculatePostSignature(postPolicy);
 
-            String host = "https://" + bucket + "." + endpointHost();
+            String host = "https://" + ossConfig.bucket() + "." + ossConfig.endpointHost();
 
             Map<String, Object> resp = new LinkedHashMap<>();
             resp.put("host", host);
-            resp.put("accessKeyId", accessKeyId);
+            resp.put("accessKeyId", ossConfig.accessKeyId());
             resp.put("policy", encodedPolicy);
             resp.put("signature", postSignature);
             resp.put("key", key);
@@ -124,30 +118,12 @@ public class OssPolicyService {
     }
 
     private void ensureConfigured() {
-        if (!StringUtils.hasText(accessKeyId) || !StringUtils.hasText(accessKeySecret)) {
+        if (!StringUtils.hasText(ossConfig.accessKeyId()) || !StringUtils.hasText(ossConfig.accessKeySecret())) {
             throw new BizException(500, "OSS AccessKey 未配置，无法接收图片");
         }
-        if (!StringUtils.hasText(endpoint) || !StringUtils.hasText(bucket)) {
+        if (!StringUtils.hasText(ossConfig.endpoint()) || !StringUtils.hasText(ossConfig.bucket())) {
             throw new BizException(500, "OSS endpoint/bucket 未配置，无法接收图片");
         }
-    }
-
-    private String clientEndpoint() {
-        String e = endpoint == null ? "" : endpoint.trim();
-        return (e.startsWith("http://") || e.startsWith("https://")) ? e : "https://" + e;
-    }
-
-    private String endpointHost() {
-        String e = endpoint == null ? "" : endpoint.trim();
-        if (e.startsWith("http://") || e.startsWith("https://")) {
-            try {
-                String host = java.net.URI.create(e).getHost();
-                return host != null ? host : e.replaceFirst("^https?://", "");
-            } catch (Exception ignored) {
-                return e.replaceFirst("^https?://", "");
-            }
-        }
-        return e;
     }
 
     private static String extensionOf(String name) {
