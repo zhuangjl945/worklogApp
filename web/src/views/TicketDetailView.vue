@@ -8,6 +8,7 @@ import {
   ticketClose,
   ticketDetail,
   ticketDone,
+  ticketInternalConfirm,
   ticketReject,
   ticketReply,
   ticketToRecord
@@ -73,6 +74,8 @@ const canAccept = computed(() => status.value === 0)
 const canAssign = computed(() => status.value === 0 || status.value === 10)
 const canWork = computed(() => status.value === 10)
 const canClose = computed(() => status.value === 30 || status.value === 50)
+// 内部转单没有报修人查询凭证，待确认阶段给处理人一个确认入口（服务端同样只放行内部单）
+const canInternalConfirm = computed(() => status.value === 20 && data.value?.channelCode === 'internal')
 
 // 紧急程度 tag 颜色：code 越小越紧急
 function urgencyTagType(code) {
@@ -242,6 +245,12 @@ function onDone() {
 
 const doneRemark = ref('')
 
+function onInternalConfirm() {
+  ElMessageBox.confirm('确认问题已解决？确认后工单变为已解决，可进行归档。', '确认解决', { type: 'warning' })
+    .then(() => act(() => ticketInternalConfirm(id), '已确认解决'))
+    .catch(() => {})
+}
+
 function onReject() {
   ElMessageBox.prompt('退回理由会原样展示给报修人', '退回工单', {
     inputPlaceholder: '例如：非本科室职责，请联系总务处',
@@ -322,6 +331,7 @@ function goRecords() {
             <el-input v-model="doneRemark" placeholder="完成说明（报修人可见）" style="width: 260px" maxlength="200" />
             <el-button type="success" :loading="busy" @click="onDone">标记完成</el-button>
           </template>
+          <el-button v-if="canInternalConfirm" type="success" :loading="busy" @click="onInternalConfirm">确认解决</el-button>
           <el-button v-if="canWork || canAssign" type="warning" plain :loading="busy" @click="onReject">退回</el-button>
           <el-button v-if="canClose" :loading="busy" @click="onClose">归档</el-button>
           <el-button v-if="!data.workRecordId && !canAccept" :loading="busy" @click="onToRecord">仅生成工作记录</el-button>

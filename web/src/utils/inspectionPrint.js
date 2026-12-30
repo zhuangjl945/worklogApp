@@ -90,9 +90,7 @@ export function inspectionSheetMarkup(detail) {
     for (const it of byGroup.get(g)) {
       seq += 1
       const abnormal = it.result === 2
-      const valueCell = it.valueText
-        ? esc(it.valueText) + (it.valueUnit ? ' ' + esc(it.valueUnit) : '')
-        : ''
+      const valueCell = it.valueText ? esc(it.valueText) : ''
       rows +=
         '<tr>' +
         `<td class="c">${seq}</td>` +

@@ -42,4 +42,20 @@ public class TicketScheduler {
             log.error("工单自动确认任务执行失败，等待下一轮重试", ex);
         }
     }
+
+    /**
+     * 超时未受理的高优先级工单，向钉钉群催办（次数封顶 + 间隔控制，参数页可调）。
+     *
+     * <p>同样 5 分钟一轮：催办间隔以分钟计（默认 15），几分钟的扫描误差不影响提醒效果。
+     * 多实例部署安全：推送权由带前置值的 CAS 抢占，第二个实例只会拿到 0 影响行数然后跳过，
+     * 不会重复催办，也不会写出第二条 REMIND 日志。
+     */
+    @Scheduled(cron = "0 */5 * * * ?")
+    public void remindOverdueTickets() {
+        try {
+            ticketService.remindOverdueTickets();
+        } catch (Exception ex) {
+            log.error("工单超时催办任务执行失败，等待下一轮重试", ex);
+        }
+    }
 }

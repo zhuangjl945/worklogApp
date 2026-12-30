@@ -32,6 +32,8 @@
         <result column="close_time" property="closeTime"/>
         <result column="rating" property="rating"/>
         <result column="rating_comment" property="ratingComment"/>
+        <result column="remind_count" property="remindCount"/>
+        <result column="last_remind_time" property="lastRemindTime"/>
         <result column="deleted" property="deleted"/>
         <result column="create_time" property="createTime"/>
         <result column="update_time" property="updateTime"/>
@@ -42,7 +44,7 @@
         title, content, location, contact_name, contact_phone, image_urls,
         access_token_hash, assignee_id, assignee_name, work_record_id,
         submit_ip, submit_ua, due_time, accept_time, done_time, close_time,
-        rating, rating_comment, deleted, create_time, update_time
+        rating, rating_comment, remind_count, last_remind_time, deleted, create_time, update_time
     </sql>
 
     <!--
@@ -210,6 +212,49 @@
         ORDER BY COALESCE(done_time, update_time) ASC, id ASC
         LIMIT #{limit}
     </select>
+    <!--
+      超时催办候选：仍待受理（status=0 且从未受理）、已过最晚受理时刻、紧急度在参数名单内、
+      催办次数未到上限，且距上次催办已隔满参数间隔（从未催过的立即入选）。
+      排序沿用受理台口径：时限最紧的排最前，积压时先催等得最久的。
+      这里只筛选不改数：推送权由 claimRemind 带前置值 CAS 抢占，人（受理/退回）永远赢过定时任务。
+    -->
+    <select id="selectRemindCandidates" resultMap="ServiceTicketMap">
+        SELECT <include refid="BaseColumns"/>
+        FROM service_ticket
+        WHERE deleted = 0
+          AND status = 0
+          AND accept_time IS NULL
+          AND due_time IS NOT NULL
+          AND due_time &lt;= NOW()
+          AND urgency IN
+          <foreach collection="urgencyCodes" item="uc" open="(" separator="," close=")">#{uc}</foreach>
+          AND COALESCE(remind_count, 0) &lt; #{maxCount}
+          AND (last_remind_time IS NULL
+               OR last_remind_time &lt;= DATE_SUB(NOW(), INTERVAL #{intervalMinutes} MINUTE))
+        ORDER BY due_time ASC, id ASC
+        LIMIT #{limit}
+    </select>
+
+    <!--
+      抢占一次催办推送权：次数与上次催办时间必须还是扫描时看到的值，
+      且工单仍停在待受理。返回 0 = 已被受理/退回，或另一实例已抢先催办，调用方跳过。
+      与 updateStatusCas 同一套乐观并发思路，多实例部署不会把同一轮催办推两遍。
+    -->
+    <update id="claimRemind">
+        UPDATE service_ticket
+        SET remind_count = #{expectedCount} + 1,
+            last_remind_time = #{remindTime}
+        WHERE id = #{id}
+          AND deleted = 0
+          AND status = 0
+          AND accept_time IS NULL
+          AND COALESCE(remind_count, 0) = #{expectedCount}
+          <choose>
+              <when test="expectedLastRemindTime != null">AND last_remind_time = #{expectedLastRemindTime}</when>
+              <otherwise>AND last_remind_time IS NULL</otherwise>
+          </choose>
+    </update>
+
     <update id="updateRating">
         UPDATE service_ticket
         SET rating = #{rating},

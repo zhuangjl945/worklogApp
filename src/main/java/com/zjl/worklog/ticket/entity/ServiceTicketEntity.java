@@ -37,6 +37,10 @@ public class ServiceTicketEntity {
     private LocalDateTime closeTime;
     private Integer rating;
     private String ratingComment;
+    /** 超时催办已推送次数；受理/退回后不再增长 */
+    private Integer remindCount;
+    /** 最近一次催办推送时间，用于催办间隔控制 */
+    private LocalDateTime lastRemindTime;
     private Integer deleted;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;

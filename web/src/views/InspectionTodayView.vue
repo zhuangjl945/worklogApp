@@ -301,7 +301,9 @@ onUnmounted(() => window.removeEventListener('paste', onPagePaste))
       <el-alert v-else class="submitted-alert" type="success" :closable="false" show-icon title="今日巡检已提交，内容已锁定。如需补充说明，请联系复核人。" />
 
       <template v-if="submitted">
-        <section v-for="group in submittedGroups" :key="group.groupName + group.subgroupName" class="group-card read-only-card"><div class="group-heading"><div><span class="group-kicker">{{ group.groupName }} / 检查分组</span><h2>{{ group.subgroupName }}</h2></div><span class="group-count">{{ group.items.length }} 项</span></div><el-table :data="group.items" class="inspection-table" size="small"><el-table-column prop="itemName" label="巡检项" min-width="180" /><el-table-column prop="checkPoints" label="巡检要点" min-width="260" show-overflow-tooltip /><el-table-column label="结果" width="100" align="center"><template #default="{ row }"><el-tag v-if="row.result === 2" type="danger">异常</el-tag><el-tag v-else-if="row.result === 3" type="info">不适用</el-tag><el-tag v-else type="success">正常</el-tag></template></el-table-column><el-table-column label="实测值" width="120" align="center"><template #default="{ row }">{{ row.valueText ? row.valueText + (row.valueUnit ? ` ${row.valueUnit}` : '') : '—' }}</template></el-table-column><el-table-column prop="abnormalDesc" label="异常说明" min-width="180" show-overflow-tooltip /><el-table-column label="附件" width="130" align="center"><template #default="{ row }"><div v-if="itemImages(row).length" class="attach-thumbs"><el-image v-for="(u, i) in itemImages(row)" :key="u" :src="signedUrl(u)" :preview-src-list="signedList(itemImages(row))" :initial-index="i" preview-teleported fit="cover" class="thumb-img" /></div><span v-else>—</span></template></el-table-column></el-table></section>
+        <div class="submitted-grid">
+        <section v-for="group in submittedGroups" :key="group.groupName + group.subgroupName" class="group-card read-only-card"><div class="group-heading"><div><span class="group-kicker">{{ group.groupName }} / 检查分组</span><h2>{{ group.subgroupName }}</h2></div><span class="group-count">{{ group.items.length }} 项</span></div><el-table :data="group.items" class="inspection-table" size="small"><el-table-column prop="itemName" label="巡检项" min-width="100" /><el-table-column prop="checkPoints" label="巡检要点" min-width="170" show-overflow-tooltip /><el-table-column label="结果" width="76" align="center"><template #default="{ row }"><el-tag v-if="row.result === 2" type="danger">异常</el-tag><el-tag v-else-if="row.result === 3" type="info">不适用</el-tag><el-tag v-else type="success">正常</el-tag></template></el-table-column><el-table-column label="实测值" width="96" align="center"><template #default="{ row }">{{ row.valueText || '—' }}</template></el-table-column><el-table-column prop="abnormalDesc" label="异常说明" min-width="120" show-overflow-tooltip /><el-table-column label="附件" width="90" align="center"><template #default="{ row }"><div v-if="itemImages(row).length" class="attach-thumbs"><el-image v-for="(u, i) in itemImages(row)" :key="u" :src="signedUrl(u)" :preview-src-list="signedList(itemImages(row))" :initial-index="i" preview-teleported fit="cover" class="thumb-img" /></div><span v-else>—</span></template></el-table-column></el-table></section>
+        </div>
         <section v-if="todayRecord?.record?.remark" class="remark-card"><span>整单备注</span><p>{{ todayRecord.record.remark }}</p></section>
       </template>
 
@@ -451,5 +453,10 @@ onUnmounted(() => window.removeEventListener('paste', onPagePaste))
   .item-list .panel-bar { display: none; }
   .subgroup-choice { flex: none; width: auto; white-space: nowrap; }
 }
+/* 已提交只读列表：分组卡片两列排布，窄屏回落单列 */
+.submitted-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; align-items: start; }
+.submitted-grid .group-card { padding: 0 18px; }
+.submitted-grid .group-heading { min-height: 68px; }
+@media (max-width: 1100px) { .submitted-grid { grid-template-columns: minmax(0, 1fr); } }
 </style>
 

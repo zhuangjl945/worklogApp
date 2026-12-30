@@ -59,6 +59,8 @@ CREATE TABLE service_ticket (
   close_time DATETIME COMMENT '归档关闭时间',
   rating TINYINT COMMENT '报修人满意度 1~5',
   rating_comment VARCHAR(255) COMMENT '评价内容',
+  remind_count INT NOT NULL DEFAULT 0 COMMENT '超时催办已推送次数；受理/退回后不再增长',
+  last_remind_time DATETIME COMMENT '最近一次催办推送时间（催办间隔控制与多实例防重）',
   deleted TINYINT NOT NULL DEFAULT 0 COMMENT '软删：1-已删除，0-正常',
   create_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '提交时间',
   update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最后更新时间',
@@ -77,7 +79,7 @@ CREATE TABLE service_ticket_log (
   operator_type TINYINT NOT NULL COMMENT '操作人类型：0-报修人 1-员工 2-系统',
   operator_id BIGINT COMMENT '员工 user.id（operator_type=1 时有值）',
   operator_name VARCHAR(50) COMMENT '操作人展示名（冗余；报修人为匿名）',
-  action VARCHAR(30) NOT NULL COMMENT '动作：SUBMIT/ACCEPT/ASSIGN/REPLY/CONFIRM/AUTO_CONFIRM/REOPEN/DONE/REJECT/CLOSE/RATE',
+  action VARCHAR(30) NOT NULL COMMENT '动作：SUBMIT/ACCEPT/ASSIGN/REPLY/CONFIRM/AUTO_CONFIRM/REMIND/REOPEN/DONE/REJECT/CLOSE/RATE',
   remark TEXT COMMENT '内容正文/回复内容/退回理由',
   image_urls TEXT COMMENT '本次附带的图片 objectKey JSON 数组',
   visible_to_reporter TINYINT NOT NULL DEFAULT 1 COMMENT '是否对报修人可见：1-可见，0-仅内部（内部备注）',
@@ -118,3 +120,16 @@ ALTER TABLE service_ticket
     COMMENT '对外单号 ST+流水号（ST100001 起），报修人凭此 + 查询密码查进度',
   MODIFY COLUMN access_token_hash CHAR(64)
     COMMENT '查询密码的 SHA-256；明文只在提交成功响应里回显一次';
+
+-- ============================================================
+-- 已建库升级用：「超时未受理催办」的两列 + 扫描索引
+-- 定时任务每 5 分钟按 status = 0 + due_time 捞一轮超时未受理的高优先级工单，
+-- remind_count / last_remind_time 负责次数封顶、间隔控制与多实例 CAS 防重。
+-- 重复执行会报「Duplicate column name ...」/「Duplicate key name ...」，报了这个错说明已经加过，忽略即可
+-- ============================================================
+ALTER TABLE service_ticket
+  ADD COLUMN remind_count INT NOT NULL DEFAULT 0
+    COMMENT '超时催办已推送次数；受理/退回后不再增长' AFTER rating_comment,
+  ADD COLUMN last_remind_time DATETIME NULL
+    COMMENT '最近一次催办推送时间（催办间隔控制与多实例防重）' AFTER remind_count,
+  ADD INDEX idx_status_due (status, due_time);

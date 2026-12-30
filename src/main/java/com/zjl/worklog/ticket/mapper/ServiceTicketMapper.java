@@ -79,6 +79,28 @@ public interface ServiceTicketMapper {
      */
     List<Long> selectConfirmTimeoutIds(@Param("deadline") LocalDateTime deadline,
                                        @Param("limit") int limit);
+
+    /**
+     * 超时催办扫描：仍待受理、已过最晚受理时刻、紧急度在名单内、催办次数未到上限，
+     * 且距上次催办已隔满 intervalMinutes 的工单。
+     *
+     * <p>只负责筛选；「这一轮由谁推送」由 {@link #claimRemind} 带前置值 CAS 决定，
+     * 多实例同时扫到同一条时只有一个能抢到。
+     */
+    List<ServiceTicketEntity> selectRemindCandidates(@Param("urgencyCodes") List<Integer> urgencyCodes,
+                                                     @Param("intervalMinutes") int intervalMinutes,
+                                                     @Param("maxCount") int maxCount,
+                                                     @Param("limit") int limit);
+
+    /**
+     * 抢占一次催办推送权：次数 +1、刷新催办时间。
+     * 带「仍待受理 + 次数与上次时间仍是扫描时看到的值」前置条件，
+     * 返回 0 表示已被他人受理/退回或被另一实例抢先催办，调用方必须跳过。
+     */
+    int claimRemind(@Param("id") Long id,
+                    @Param("expectedCount") int expectedCount,
+                    @Param("expectedLastRemindTime") LocalDateTime expectedLastRemindTime,
+                    @Param("remindTime") LocalDateTime remindTime);
     /** 报修人评价 */
     int updateRating(@Param("id") Long id,
                      @Param("rating") Integer rating,

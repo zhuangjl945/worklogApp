@@ -191,6 +191,17 @@ public class TicketController {
         return ApiResponse.ok(true);
     }
 
+    /** 内部转单（无渠道）处理人确认解决；外部工单仍走报修人确认/自动确认，服务端拒绝 */
+    // 流转动作受 ticket.manage 权限点约束（内置下限 USER，可在「权限设置」调严）；读接口不受它影响
+    @RequireRole(value = Role.USER, permission = Permission.TICKET_MANAGE)
+    @PostMapping("/{id}/internal-confirm")
+    public ApiResponse<Boolean> internalConfirm(@PathVariable Long id) {
+        CurrentUser cu = requireLogin();
+        ServiceTicketEntity ticket = ticketService.requireInDept(id, cu);
+        ticketService.internalConfirm(ticket, cu);
+        return ApiResponse.ok(true);
+    }
+
     // 流转动作受 ticket.manage 权限点约束（内置下限 USER，可在「权限设置」调严）；读接口不受它影响
     @RequireRole(value = Role.USER, permission = Permission.TICKET_MANAGE)
     @PostMapping("/{id}/reject")

@@ -50,7 +50,8 @@ public class SysConfigController {
      *   <li>system.remember_me_days → RememberMeService 的保持登录 Cookie 有效期（1~90 天）</li>
      *   <li>upload.max_file_size_mb → OssController#policy 的直传大小上限</li>
      *   <li>urgency.* / ticket_flow.* / ticket_form.* → TicketService 的受理时限、自动确认、登记表单必填规则</li>
-     *   <li>ticket_notify.* → DingTalkNotifyService 的新工单钉钉推送开关与 Webhook/加签密钥（页面值优先、环境变量兜底；查询掩码显示）</li>
+     *   <li>ticket_notify.* → DingTalkNotifyService 的新工单钉钉推送开关与 Webhook/加签密钥（页面值优先、环境变量兜底；查询掩码显示）；
+     *       remind_* → TicketService.remindOverdueTickets 的超时催办开关/间隔/次数上限/紧急度名单与 TicketRemindNotifyService 的催满升级@所有人</li>
      *   <li>inspection.* → InspectionRecordController 复核接口的「允许复核本人巡检单」开关</li>
      *   <li>logging.* → LoggingLevelService 立刻改 Logback 级别</li>
      *   <li>oss.endpoint / bucket / dir_prefix → OssRuntimeConfig 统一读取（页面值优先、application.yml 兜底），全部 OSS 消费方现取现用</li>

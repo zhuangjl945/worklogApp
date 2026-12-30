@@ -67,6 +67,12 @@ INSERT INTO sys_config (config_group, config_key, config_value, config_label, co
 ('ticket_notify', 'dingtalk_webhook', '', '钉钉Webhook', '机器人 Webhook 完整地址（含 access_token，等同密钥）；留空回落环境变量 TICKET_DINGTALK_WEBHOOK，保存后掩码显示', 2),
 ('ticket_notify', 'dingtalk_secret', '', '钉钉加签密钥', '加签密钥（SEC 开头）；留空回落环境变量 TICKET_DINGTALK_SECRET；机器人用关键词/IP 白名单时留空', 3),
 ('ticket_notify', 'base_url', '', '系统访问地址', '系统对外访问地址（如 https://ops.example.com），手机钉钉能打开的域名或院内地址；配置后推送消息附「手机处理页」直达链接，留空回落环境变量 TICKET_NOTIFY_BASE_URL，都不配则消息不带链接', 4),
+-- 超时催办：高优先级工单过了最晚受理时刻仍无人受理时，按间隔向钉钉群重复催办，次数封顶；受理/退回即停
+('ticket_notify', 'remind_enabled', '1', '超时催办开关', '超时未受理的工单按间隔重复推送钉钉催办；钉钉推送总开关关闭时天然不发，1=开启 / 0=关闭', 5),
+('ticket_notify', 'remind_interval_minutes', '15', '催办间隔(分钟)', '同一工单两次催办的最小间隔，5~1440 分钟；扫描每 5 分钟一轮，改完最迟下一轮生效', 6),
+('ticket_notify', 'remind_max_count', '3', '催办次数上限', '同一工单最多催办几次，1~10；催满仍无人受理不再重复推送（可开升级@所有人）', 7),
+('ticket_notify', 'remind_urgencies', '1,2', '催办紧急程度名单', '参与催办的紧急程度 code，逗号分隔（默认 1,2 即紧急+高）；留空按最急的两档，全部非法值则不催', 8),
+('ticket_notify', 'remind_at_all_enabled', '0', '催满升级@所有人', '催满次数上限仍未受理时，最后一条催办 @所有人 请负责人协调；群里较吵，按需开启，1=开启 / 0=关闭', 9),
 
 -- 紧急程度（受理时限，管理员可自由调整）
 -- sort_order = urgency code（工单里的 urgency 字段值），config_value = SLA 受理时限（分钟）
@@ -153,6 +159,11 @@ SELECT * FROM (
   UNION ALL SELECT 'ticket_notify','dingtalk_webhook','','钉钉Webhook','机器人 Webhook 完整地址（含 access_token，等同密钥）；留空回落环境变量 TICKET_DINGTALK_WEBHOOK，保存后掩码显示',2
   UNION ALL SELECT 'ticket_notify','dingtalk_secret','','钉钉加签密钥','加签密钥（SEC 开头）；留空回落环境变量 TICKET_DINGTALK_SECRET；机器人用关键词/IP 白名单时留空',3
   UNION ALL SELECT 'ticket_notify','base_url','','系统访问地址','系统对外访问地址（如 https://ops.example.com），手机钉钉能打开的域名或院内地址；配置后推送消息附「手机处理页」直达链接，留空回落环境变量 TICKET_NOTIFY_BASE_URL，都不配则消息不带链接',4
+  UNION ALL SELECT 'ticket_notify','remind_enabled','1','超时催办开关','超时未受理的工单按间隔重复推送钉钉催办；钉钉推送总开关关闭时天然不发，1=开启 / 0=关闭',5
+  UNION ALL SELECT 'ticket_notify','remind_interval_minutes','15','催办间隔(分钟)','同一工单两次催办的最小间隔，5~1440 分钟；扫描每 5 分钟一轮，改完最迟下一轮生效',6
+  UNION ALL SELECT 'ticket_notify','remind_max_count','3','催办次数上限','同一工单最多催办几次，1~10；催满仍无人受理不再重复推送（可开升级@所有人）',7
+  UNION ALL SELECT 'ticket_notify','remind_urgencies','1,2','催办紧急程度名单','参与催办的紧急程度 code，逗号分隔（默认 1,2 即紧急+高）；留空按最急的两档，全部非法值则不催',8
+  UNION ALL SELECT 'ticket_notify','remind_at_all_enabled','0','催满升级@所有人','催满次数上限仍未受理时，最后一条催办 @所有人 请负责人协调；群里较吵，按需开启，1=开启 / 0=关闭',9
 ) AS seed
 WHERE NOT EXISTS (
   SELECT 1 FROM `sys_config` s WHERE s.config_group = 'ticket_notify' AND s.config_key = seed.b

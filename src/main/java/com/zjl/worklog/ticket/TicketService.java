@@ -73,6 +73,23 @@ public class TicketService {
     private static final int AUTO_CONFIRM_BATCH = 200;
 
     /**
+     * 超时催办每轮最多推送多少条。
+     *
+     * <p>钉钉自定义机器人每分钟 20 条频控，超限消息直接被丢弃；每轮封顶 10 条，
+     * 给新工单通知留出余量。积压超过上限时最急的（due_time 最早）先催，剩下的下一轮继续。
+     */
+    private static final int REMIND_BATCH = 10;
+
+    /** 超时催办开关（ticket_notify 分组）；默认开启，钉钉推送总开关关闭时天然不发 */
+    public static final String KEY_REMIND_ENABLED = "remind_enabled";
+    /** 同一工单两次催办的最小间隔（分钟），默认 15，钳制 5~1440 */
+    public static final String KEY_REMIND_INTERVAL_MINUTES = "remind_interval_minutes";
+    /** 同一工单催办次数上限，默认 3，钳制 1~10 */
+    public static final String KEY_REMIND_MAX_COUNT = "remind_max_count";
+    /** 参与催办的紧急程度 code 名单（逗号分隔），默认 "1,2" 即紧急+高；清空则全部档位都催 */
+    public static final String KEY_REMIND_URGENCIES = "remind_urgencies";
+
+    /**
      * 流转参数的短时缓存（毫秒）。
      *
      * <p>列表页每行都要算「还剩多久自动确认」，不加这层缓存会退化成「一页 20 行 = 20 次 sys_config 查询」。
@@ -98,6 +115,7 @@ public class TicketService {
     private final SysConfigService sysConfig;
     private final ObjectMapper objectMapper;
     private final ApplicationEventPublisher eventPublisher;
+    private final TicketRemindNotifyService remindNotify;
 
     /** 图片 key 的根前缀兜底值：真正生效的值每次现读「参数配置 → OSS 存储」，yml 只在缺项时顶上 */
     @Value("${aliyun.oss.dir-prefix:}")
@@ -193,7 +211,8 @@ public class TicketService {
                           SysConfigMapper sysConfigMapper,
                           SysConfigService sysConfig,
                           ObjectMapper objectMapper,
-                          ApplicationEventPublisher eventPublisher) {
+                          ApplicationEventPublisher eventPublisher,
+                          TicketRemindNotifyService remindNotify) {
         this.ticketMapper = ticketMapper;
         this.logMapper = logMapper;
         this.channelMapper = channelMapper;
@@ -209,6 +228,7 @@ public class TicketService {
         this.sysConfig = sysConfig;
         this.objectMapper = objectMapper;
         this.eventPublisher = eventPublisher;
+        this.remindNotify = remindNotify;
     }
 
     // ------------------------------------------------------------ 手机端
@@ -529,6 +549,111 @@ public class TicketService {
         return changed;
     }
 
+    /**
+     * 超时未受理的高优先级工单，向钉钉群催办。
+     *
+     * <p>触发条件全部来自「参数配置 → 工单通知」：催办开关、间隔、次数上限、适用紧急度，
+     * 改完最迟下一轮（约 5 分钟）生效，不用重启。
+     *
+     * <p>并发与自动确认同一套思路：扫描只是候选，逐条用 {@code claimRemind} 带
+     * 「仍待受理 + 次数/上次时间未变」的 CAS 抢占推送权，抢不到就跳过——
+     * 受理/退回的人永远赢过定时任务，多实例部署也不会把同一次催办推两遍。
+     *
+     * <p>刻意不加 @Transactional：推送是外网 HTTP，不该把事务拖长；
+     * 抢占与日志各自落库，推送失败最多损失一条消息（日志里如实标注），下一轮间隔到了再催。
+     *
+     * @return 本轮实际推送的催办条数
+     */
+    public int remindOverdueTickets() {
+        if (!sysConfig.getBoolean(DingTalkNotifyService.CONFIG_GROUP, KEY_REMIND_ENABLED, true)) {
+            return 0;
+        }
+        List<Integer> urgencyCodes = remindUrgencyCodes();
+        if (urgencyCodes.isEmpty()) {
+            return 0;
+        }
+        int intervalMinutes = clamp(sysConfig.getInt(DingTalkNotifyService.CONFIG_GROUP,
+                KEY_REMIND_INTERVAL_MINUTES, 15), 5, 1440);
+        int maxCount = clamp(sysConfig.getInt(DingTalkNotifyService.CONFIG_GROUP,
+                KEY_REMIND_MAX_COUNT, 3), 1, 10);
+        List<ServiceTicketEntity> candidates = ticketMapper.selectRemindCandidates(
+                urgencyCodes, intervalMinutes, maxCount, REMIND_BATCH);
+        if (candidates == null || candidates.isEmpty()) {
+            return 0;
+        }
+        List<UrgencyConfig> urgCfg = loadUrgencyOptions();
+        LocalDateTime now = LocalDateTime.now();
+        int sent = 0;
+        for (ServiceTicketEntity e : candidates) {
+            int expectedCount = nz(e.getRemindCount());
+            if (ticketMapper.claimRemind(e.getId(), expectedCount, e.getLastRemindTime(), now) == 0) {
+                // 刚被受理/退回，或另一实例已抢先催办
+                continue;
+            }
+            int attempt = expectedCount + 1;
+            boolean pushed = remindNotify.sendRemind(e.getId(), e.getTicketNo(), e.getTitle(),
+                    deptName(e.getBizDeptId()), urgencyLabel(urgCfg, nz(e.getUrgency())),
+                    e.getLocation(), e.getContactName(), e.getDueTime(), attempt, maxCount);
+            // 留痕给受理台看（仅内部）：催了几次、有没有发出去，事后都能追溯
+            writeLog(e.getId(), 2, null, "系统", "REMIND",
+                    "超时未受理，第 " + attempt + "/" + maxCount + " 次催办"
+                            + (pushed ? "已推送钉钉群" : "（钉钉未送达，请人工跟进）"),
+                    null, 0);
+            sent++;
+        }
+        if (sent > 0) {
+            log.info("工单超时催办：候选 {} 条，实际催办 {} 条，间隔 {} 分钟，上限 {} 次",
+                    candidates.size(), sent, intervalMinutes, maxCount);
+        }
+        return sent;
+    }
+
+    /**
+     * 参与催办的紧急程度 code 名单。
+     * 参数值为逗号分隔的 code；留空/未配回落默认「紧急+高」（按配置档位取比「普通」更急的前两档，
+     * 找不到「普通」时取最急的两档）；解析不出任何合法 code 时返回空 = 本轮不催，宁缺勿滥。
+     */
+    List<Integer> remindUrgencyCodes() {
+        List<UrgencyConfig> opts = loadUrgencyOptions();
+        String raw = sysConfig.getString(DingTalkNotifyService.CONFIG_GROUP, KEY_REMIND_URGENCIES, "");
+        if (!StringUtils.hasText(raw)) {
+            // 默认口径与语音播报的「加急」一致：比「普通」更急的档；这里再收窄到最急的两档（紧急、高）
+            List<Integer> faster = new ArrayList<>();
+            Integer normalCode = null;
+            for (UrgencyConfig uc : opts) {
+                if ("普通".equals(uc.label())) {
+                    normalCode = uc.code();
+                    break;
+                }
+            }
+            for (UrgencyConfig uc : opts) {
+                if (normalCode == null || uc.code() < normalCode) {
+                    faster.add(uc.code());
+                }
+            }
+            if (faster.isEmpty() && !opts.isEmpty()) {
+                faster.add(opts.get(0).code());
+            }
+            return faster.size() <= 2 ? faster : faster.subList(0, 2);
+        }
+        List<Integer> codes = new ArrayList<>();
+        for (String part : raw.split("[,;，；\\s]+")) {
+            String p = part.trim();
+            if (p.isEmpty()) {
+                continue;
+            }
+            try {
+                int code = Integer.parseInt(p);
+                if (!codes.contains(code)) {
+                    codes.add(code);
+                }
+            } catch (NumberFormatException ignored) {
+                // 脏值跳过：名单里混进一个错字不该把整个催办关掉
+            }
+        }
+        return codes;
+    }
+
     /** 报修人退回：20 -> 10，仅在完成后 24 小时内允许 */
     public void reporterReopen(ServiceTicketEntity ticket, String reason) {
         if (ticket.getDoneTime() == null
@@ -768,6 +893,23 @@ public class TicketService {
                 null, null, null, LocalDateTime.now(), null);
         writeLog(ticket.getId(), 1, cu.getId(), cu.getRealName(), "DONE",
                 firstNonBlank(remark, "处理完成，待报修人确认"), null, 1);
+    }
+
+    /**
+     * 内部转单处理人确认解决：20 -> 30。
+     *
+     * <p>外部报修单走报修人侧确认/自动确认；内部转单（巡检异常等）没有查询凭证，
+     * 报修人侧链路天然不可用，缺这个入口就只能干等自动确认超时。
+     * 仅放行无渠道的内部单；CAS 参数与 reporterConfirm 完全一致，留痕记实际操作人。
+     */
+    public void internalConfirm(ServiceTicketEntity ticket, CurrentUser cu) {
+        if (ticket.getChannelId() != null) {
+            throw new BizException(40001, "仅内部转单支持处理人确认，外部工单请由报修人确认或等待自动确认");
+        }
+        cas(ticket.getId(), List.of(TicketStatus.WAIT_CONFIRM.code()), TicketStatus.DONE.code(),
+                null, null, null, null, LocalDateTime.now());
+        writeLog(ticket.getId(), 1, cu.getId(), cu.getRealName(), "CONFIRM",
+                "处理人确认已解决（内部转单）", null, 1);
     }
 
     /** 退回：0/10 -> 50，必须给理由（会展示给报修人） */

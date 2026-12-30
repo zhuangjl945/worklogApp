@@ -454,7 +454,7 @@ onMounted(async () => {
               </el-table-column>
               <el-table-column label="实测值" width="110" align="center">
                 <template #default="{ row }">
-                  {{ row.valueText ? row.valueText + (row.valueUnit ? ' ' + row.valueUnit : '') : '' }}
+                  {{ row.valueText || '' }}
                 </template>
               </el-table-column>
               <el-table-column prop="abnormalDesc" label="异常说明" min-width="160" show-overflow-tooltip />

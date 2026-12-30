@@ -51,7 +51,7 @@ export function exportInspectionDetail(details, filenamePrefix = '日常巡检�
         巡检项: it.itemName || '',
         巡检要点: it.checkPoints || '',
         结果: resultText(it.result),
-        实测值: it.valueText ? it.valueText + (it.valueUnit ? ' ' + it.valueUnit : '') : '',
+        实测值: it.valueText || '',
         异常说明: it.abnormalDesc || '',
         关联工单: it.ticketNo ? it.ticketNo + (ticketStatusText(it.ticketStatus) ? `（${ticketStatusText(it.ticketStatus)}）` : '') : '',
         整单备注: r.remark || '',

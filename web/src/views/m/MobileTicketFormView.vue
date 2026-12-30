@@ -104,8 +104,7 @@ function restoreDraft() {
     if (d.urgency) form.urgency = d.urgency
     showOptional.value = !!(
       (form.contactName && !rules.value.contactNameRequired) || (form.contactPhone && !needPhone.value) ||
-      (form.location && !rules.value.locationRequired) || (form.categoryId && !categoryRequired.value) ||
-      form.urgency !== 3
+      (form.location && !rules.value.locationRequired) || (form.categoryId && !categoryRequired.value)
     )
   } catch {
     /* 草稿坏了不影响填表 */
@@ -427,6 +426,17 @@ async function again() {
                 </button>
               </div>
             </div>
+
+            <div v-if="meta?.urgencies?.length" class="m-field">
+              <span class="m-label">紧急程度</span>
+              <div class="m-seg">
+                <button v-for="u in meta.urgencies" :key="u.code" type="button"
+                        :aria-pressed="form.urgency === u.code" :class="{ on: form.urgency === u.code }"
+                        @click="form.urgency = u.code; keepDraft()">
+                  {{ u.name }}<small>{{ formatSlaHint(u.slaMinutes) }}</small>
+                </button>
+              </div>
+            </div>
           </div>
 
           <!-- 渠道要求的字段始终可见，其余信息由用户自行展开。 -->
@@ -459,16 +469,6 @@ async function again() {
                 <label class="m-label" for="f-phone">联系电话</label>
                 <input id="f-phone" v-model="form.contactPhone" class="m-input" maxlength="20" inputmode="tel"
                        :required="required" placeholder="手机、短号或内线" @input="onPhoneInput">
-              </div>
-              <div v-if="!required && meta?.urgencies?.length" class="m-field">
-                <span class="m-label">紧急程度</span>
-                <div class="m-seg">
-                  <button v-for="u in meta.urgencies" :key="u.code" type="button"
-                          :aria-pressed="form.urgency === u.code" :class="{ on: form.urgency === u.code }"
-                          @click="form.urgency = u.code; keepDraft()">
-                    {{ u.name }}<small>{{ formatSlaHint(u.slaMinutes) }}</small>
-                  </button>
-                </div>
               </div>
             </div>
           </section>

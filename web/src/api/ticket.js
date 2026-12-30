@@ -34,6 +34,11 @@ export async function ticketDone(id, remark) {
   return await http.post(`/tickets/${id}/done`, { remark })
 }
 
+// 内部转单（无渠道）处理人确认解决；外部工单服务端会拒绝
+export async function ticketInternalConfirm(id) {
+  return await http.post(`/tickets/${id}/internal-confirm`)
+}
+
 export async function ticketReject(id, reason) {
   return await http.post(`/tickets/${id}/reject`, { reason })
 }

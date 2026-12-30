@@ -127,6 +127,36 @@ public class DingTalkNotifyService {
         }
     }
 
+    /**
+     * 推送链路是否可用：开关打开 + Webhook 已配且是官方域名。
+     * 新工单通知与超时催办共用这一份判定，配置缺失时都静默跳过。
+     */
+    boolean pushEnabled() {
+        if (!sysConfig.getBoolean(CONFIG_GROUP, KEY_DINGTALK_ENABLED, false)) {
+            return false;
+        }
+        String effectiveWebhook = effectiveWebhook();
+        return StringUtils.hasText(effectiveWebhook) && effectiveWebhook.startsWith(WEBHOOK_PREFIX);
+    }
+
+    /**
+     * 静默发送一条已组装好的消息（供超时催办复用同一机器人）。
+     * HTTP 非 200、errcode!=0（限流/签名错等）与异常都只记日志，返回是否真正送达。
+     */
+    boolean sendQuietly(Map<String, Object> body, String ticketNo) {
+        try {
+            return send(body, ticketNo, effectiveWebhook(), effectiveSecret());
+        } catch (Exception ex) {
+            log.warn("工单 {} 钉钉推送失败：{}", ticketNo, ex.getMessage());
+            return false;
+        }
+    }
+
+    /** 运行期 @ 手机号原始配置（环境变量注入），催办消息复用同一份名单 */
+    String atMobilesValue() {
+        return atMobiles;
+    }
+
     /** 运行期 Webhook：参数页值优先，留空回落环境变量（快照缓存，保存即生效） */
     String effectiveWebhook() {
         return sysConfig.getString(CONFIG_GROUP, KEY_DINGTALK_WEBHOOK, webhook);
@@ -230,7 +260,8 @@ public class DingTalkNotifyService {
         return out;
     }
 
-    private void send(Map<String, Object> body, String ticketNo, String webhookUrl, String signSecret) throws Exception {
+    /** @return 是否真正送达（HTTP 200 且 errcode=0）；失败只记日志不上抛 */
+    private boolean send(Map<String, Object> body, String ticketNo, String webhookUrl, String signSecret) throws Exception {
         String url = signedUrl(webhookUrl, signSecret, System.currentTimeMillis());
         String json = objectMapper.writeValueAsString(body);
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
@@ -241,17 +272,18 @@ public class DingTalkNotifyService {
         HttpResponse<String> resp = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
         if (resp.statusCode() != 200) {
             log.warn("工单 {} 钉钉推送 HTTP {}（消息未送达）", ticketNo, resp.statusCode());
-            return;
+            return false;
         }
         // 钉钉 HTTP 200 不代表成功：errcode!=0 才是真实结果（限流 130101、签名错误 310000 等）
         JsonNode node = objectMapper.readTree(resp.body());
         int errcode = node.path("errcode").asInt(-1);
         if (errcode == 0) {
             log.info("工单 {} 已推送钉钉群", ticketNo);
-        } else {
-            log.warn("工单 {} 钉钉推送被拒：errcode={} errmsg={}（检查加签密钥/关键词/频控）",
-                    ticketNo, errcode, node.path("errmsg").asText());
+            return true;
         }
+        log.warn("工单 {} 钉钉推送被拒：errcode={} errmsg={}（检查加签密钥/关键词/频控）",
+                ticketNo, errcode, node.path("errmsg").asText());
+        return false;
     }
 
     /**
