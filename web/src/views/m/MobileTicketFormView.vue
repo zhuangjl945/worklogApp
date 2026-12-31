@@ -379,7 +379,7 @@ async function again() {
               <div class="description-box">
                 <textarea id="f-content" v-model="form.content" class="m-textarea" maxlength="5000"
                           required rows="4" aria-labelledby="description-label" aria-describedby="dictation-tip"
-                          placeholder="问题描述……"
+                          placeholder="问题描述……系统问题电脑IP地址发上来"
                           @input="keepDraft"></textarea>
                 <label id="dictation-tip" for="f-content" class="dictation-tip">
                   <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
